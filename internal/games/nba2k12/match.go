@@ -1,0 +1,255 @@
+package nba2k12
+
+import (
+	"bytes"
+	"encoding/binary"
+	"slices"
+	"time"
+
+	"github.com/dead-game-entrepreneurs/y2k/internal/protocol/vc"
+)
+
+const (
+	matchAttributeTypeMask = 0x00f00000
+	matchWildcard          = matchAttributeTypeMask
+	matchModePrivate       = 1
+	matchModeQuick         = 2
+	matchModeFiltered      = 3
+	matchSearchComplete    = 0x80000000
+	maxMatchProbes         = 128 // retail candidate ID buffer at 0x001f6878
+)
+
+type matchAdvertisement struct {
+	host                                        *lobbySession
+	games, rating, version, maxGames, minRating uint64
+	private                                     bool
+	options                                     []byte
+}
+
+type matchAttribute struct {
+	tag   uint32
+	value []byte
+}
+
+// The final words of both request headers contain the attribute count and
+// byte length. Each attribute has a tag and a byte length before its value.
+func decodeMatchAttributes(payload []byte) ([]matchAttribute, bool) {
+	if len(payload) < 8 {
+		return nil, false
+	}
+	count := binary.LittleEndian.Uint32(payload)
+	size := binary.LittleEndian.Uint32(payload[4:])
+	payload = payload[8:]
+	if size != uint32(len(payload)) || count > size/8 {
+		return nil, false
+	}
+	attributes := make([]matchAttribute, 0, count)
+	for range count {
+		if len(payload) < 8 {
+			return nil, false
+		}
+		tag := binary.LittleEndian.Uint32(payload)
+		size := binary.LittleEndian.Uint32(payload[4:])
+		payload = payload[8:]
+		if size > uint32(len(payload)) {
+			return nil, false
+		}
+		attributes = append(attributes, matchAttribute{tag: tag, value: payload[:size]})
+		payload = payload[size:]
+	}
+	return attributes, len(payload) == 0
+}
+
+func (a matchAttribute) number() (uint64, bool) {
+	if a.tag&matchAttributeTypeMask != 0 || len(a.value) != 8 {
+		return 0, false
+	}
+	return binary.LittleEndian.Uint64(a.value), true
+}
+
+func (s *lobbySession) publishMatch(payload []byte) [][]byte {
+	if len(payload) < 20 || !s.peerIP.Is4() {
+		return nil
+	}
+	privacy := binary.LittleEndian.Uint32(payload)
+	fields, ok := decodeMatchAttributes(payload[12:])
+	if !ok || privacy > 1 {
+		return nil
+	}
+	var values [9]uint64
+	var options []byte
+	for _, field := range fields {
+		if value, ok := field.number(); ok && field.tag < uint32(len(values)) {
+			values[field.tag] = value
+		}
+		if privacy == 1 && field.tag == 0x200006 && len(field.value) == 0xb0 {
+			options = bytes.Clone(field.value)
+		}
+	}
+	if values[5] != s.player.ID {
+		return [][]byte{{1, 0, 0, 0}}
+	}
+	s.lobby.mu.Lock()
+	defer s.lobby.mu.Unlock()
+	s.removeMatch()
+	s.lobby.nextMatchID++
+	s.matchID = s.lobby.nextMatchID
+	s.lobby.matches[s.matchID] = matchAdvertisement{
+		host: s, games: values[1], rating: values[2], version: values[3],
+		maxGames: values[7], minRating: values[8], private: privacy == 1, options: options,
+	}
+	return [][]byte{binary.LittleEndian.AppendUint64(make([]byte, 4), s.matchID)}
+}
+
+// removeMatch runs while the lobby service lock is held.
+func (s *lobbySession) removeMatch() {
+	delete(s.lobby.matches, s.matchID)
+	s.matchID = 0
+}
+
+func (s *lobbySession) searchMatches(payload []byte) [][]byte {
+	if len(payload) < 16 {
+		return nil
+	}
+	mode := binary.LittleEndian.Uint32(payload)
+	limit := binary.LittleEndian.Uint32(payload[4:])
+	fields, ok := decodeMatchAttributes(payload[8:])
+	if !ok {
+		return nil
+	}
+	body := binary.LittleEndian.AppendUint32(make([]byte, 4), matchSearchComplete)
+	if mode == matchModePrivate {
+		return s.searchPrivateMatch(body, fields, limit)
+	}
+
+	maxGames, minRating := ^uint64(0), uint64(0)
+	switch {
+	case mode == matchModeQuick && len(fields) == 2:
+	case mode == matchModeFiltered && len(fields) == 4:
+		if number, ok := fields[0].number(); ok {
+			maxGames = number
+		} else if fields[0].tag != matchWildcard || len(fields[0].value) != 0 {
+			return nil
+		}
+		if number, ok := fields[1].number(); ok {
+			minRating = number
+		} else if fields[1].tag != matchWildcard || len(fields[1].value) != 0 {
+			return nil
+		}
+		fields = fields[2:]
+	default:
+		return nil
+	}
+	version, ok := fields[0].number()
+	if !ok {
+		return nil
+	}
+
+	s.lobby.mu.Lock()
+	defer s.lobby.mu.Unlock()
+	ids := make([]uint64, 0, len(s.lobby.matches))
+	for id, match := range s.lobby.matches {
+		if !match.private && match.host.player.ID != s.player.ID &&
+			match.version == version && match.games <= maxGames && match.rating >= minRating {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	ids = ids[:min(uint32(len(ids)), limit)]
+	binary.LittleEndian.PutUint32(body[4:], matchSearchComplete|uint32(len(ids)))
+	for _, id := range ids {
+		match := s.lobby.matches[id]
+		body = appendMatchEndpoint(body, id, match)
+		body = binary.LittleEndian.AppendUint64(body, match.games)
+		body = binary.LittleEndian.AppendUint64(body, match.rating)
+		body = binary.LittleEndian.AppendUint64(body, match.maxGames)
+		body = binary.LittleEndian.AppendUint64(body, match.minRating)
+	}
+	return [][]byte{body}
+}
+
+func appendMatchEndpoint(body []byte, id uint64, match matchAdvertisement) []byte {
+	body = binary.LittleEndian.AppendUint64(body, id)
+	ip := match.host.peerIP.As4()
+	return append(append(body, ip[:]...), make([]byte, 12)...)
+}
+
+type privateMatchAccess struct {
+	id      uint64
+	host    *lobbySession
+	expires time.Time
+}
+
+func (s *lobbySession) searchPrivateMatch(body []byte, fields []matchAttribute, limit uint32) [][]byte {
+	// Mode 1 requests one specific match. The title sizes its reply for
+	// four numeric attributes and a length-prefixed 0xb0-byte options record.
+	if limit != 1 || len(fields) != 1 || fields[0].tag != 0 {
+		return [][]byte{body}
+	}
+	id, ok := fields[0].number()
+	if !ok {
+		return [][]byte{body}
+	}
+	s.lobby.mu.Lock()
+	defer s.lobby.mu.Unlock()
+	match, live := s.lobby.matches[id]
+	access := s.privateMatch
+	if !live || !match.private || len(match.options) != 0xb0 || access.id != id ||
+		access.host != match.host || !access.expires.After(time.Now()) || !s.peerIP.Is4() {
+		return [][]byte{body}
+	}
+	binary.LittleEndian.PutUint32(body[4:], matchSearchComplete|1)
+	body = appendMatchEndpoint(body, id, match)
+	body = binary.LittleEndian.AppendUint64(body, match.games)
+	body = binary.LittleEndian.AppendUint64(body, match.rating)
+	body = binary.LittleEndian.AppendUint64(body, match.version)
+	body = binary.LittleEndian.AppendUint64(body, match.host.player.ID)
+	body = binary.LittleEndian.AppendUint16(body, uint16(len(match.options)))
+	body = append(body, match.options...)
+	// The PCSX2 host patch enables the title's existing introduction handler
+	// while waiting for this invite. The guest opens UDP after reading the row.
+	s.notifyMatchHost(match.host, id)
+	return [][]byte{append(body, 0, 0)} // pad attributes to four bytes
+}
+
+// The host checks its own advertisement ID and sends a UDP probe to the guest.
+func (s *lobbySession) notifyMatchHost(host *lobbySession, id uint64) {
+	notice := binary.LittleEndian.AppendUint64(nil, id)
+	ip := s.peerIP.As4()
+	host.notify(vc.Frame{Opcode: 0x06, Payload: append(notice, ip[:]...)})
+}
+
+func (s *lobbySession) probeMatches(payload []byte) [][]byte {
+	if len(payload) < 4 || (len(payload)-4)%8 != 0 {
+		return nil
+	}
+	count := binary.LittleEndian.Uint32(payload)
+	if count != uint32((len(payload)-4)/8) || count > maxMatchProbes {
+		return nil
+	}
+
+	s.lobby.mu.Lock()
+	defer s.lobby.mu.Unlock()
+	searcher, searching := s.lobby.matches[s.matchID]
+	seen := make(map[uint64]bool, count)
+	replies := make([][]byte, 0, count)
+	for offset := 4; offset < len(payload); offset += 8 {
+		id := binary.LittleEndian.Uint64(payload[offset:])
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		candidate, found := s.lobby.matches[id]
+		status := uint32(0)
+		if searching && found && !searcher.private && !candidate.private &&
+			candidate.host.player.ID != s.player.ID && candidate.version == searcher.version {
+			status = 1
+			s.introduceRanked(candidate.host)
+			s.notifyMatchHost(candidate.host, id)
+		}
+		// A zero status marks an unavailable candidate complete in the client.
+		reply := binary.LittleEndian.AppendUint64(nil, id)
+		replies = append(replies, binary.LittleEndian.AppendUint32(reply, status))
+	}
+	return replies
+}

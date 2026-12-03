@@ -1,0 +1,5 @@
+# Example revive-dns rule. Set answer to the Y2K server LAN IPv4.
+- service: nba2k12-ps2
+  names:
+    - nba2k9.games.2ksports.com
+  answer: "192.0.2.10"

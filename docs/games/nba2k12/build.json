@@ -1,0 +1,21 @@
+{
+  "game": "NBA 2K12",
+  "platform": "PlayStation 2",
+  "region": "USA",
+  "serial": "SLUS-219.50",
+  "system_version": "1.00",
+  "disc_volume_id": "NBA2K12",
+  "disc_timestamp": "2011-08-13",
+  "iso": {
+    "filename": "NBA 2K12 (USA).iso",
+    "size": 3153199104,
+    "sha256": "80b4d48af685708d4a6018b7d10854d2122e1446641663eb2f163fc9a2764e40"
+  },
+  "executable": {
+    "path": "SLUS_219.50",
+    "size": 12153860,
+    "sha256": "e9adcd621893add90d1716c9324741049d7de1efc8d90359e4fb4492894d66de",
+    "entry_point": "0x00508618",
+    "ghidra_language": "r5900:LE:32:default"
+  }
+}

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 220" role="img" aria-label="Y2K">
+  <rect width="640" height="220" rx="28" fill="#101828"/>
+  <g transform="translate(120 110)" fill="none" stroke="#f97316" stroke-width="7">
+    <circle r="62" fill="#f97316" fill-opacity="0.12"/>
+    <path d="M-62 0H62M0-62V62"/>
+    <path d="M-44-44C-18-22-18 22-44 44M44-44C18-22 18 22 44 44"/>
+  </g>
+  <text x="220" y="138" font-family="Arial Black, Helvetica Neue, Arial, sans-serif" font-size="112" font-weight="900" fill="#ffffff" letter-spacing="4">Y2K</text>
+  <text x="224" y="178" font-family="Helvetica Neue, Arial, sans-serif" font-size="22" fill="#98a2b3" letter-spacing="6">BACK ON THE COURT</text>
+</svg>

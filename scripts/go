@@ -1,0 +1,10 @@
+#!/bin/sh
+# Run the pinned Go toolchain in Docker.
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p .cache/go
+exec docker run --rm -i --security-opt label=disable -u "$(id -u):$(id -g)" \
+  -v "$PWD":/src -w /src -v "$PWD/.cache/go":/cache \
+  -e GOCACHE=/cache/build -e GOMODCACHE=/cache/mod -e GOFLAGS=-buildvcs=false \
+  -e CGO_ENABLED="${CGO_ENABLED:-0}" \
+  "${Y2K_GO_IMAGE:-golang:1.27.4-alpine}" go "$@"

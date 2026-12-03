@@ -1,0 +1,33 @@
+# Local settings, private runtime data and build caches.
+.env
+.env.*
+!.env.example
+data/
+.cache/
+work/
+
+# Disc assets and generated reverse-engineering projects.
+disc/
+ghidra/*.gpr
+ghidra/*.rep/
+ghidra/*.lock*
+*.iso
+*.ISO
+*.pcap
+*.pcapng
+*.ndjson
+*.key
+*.pem
+
+# RNG logger dumps and emulator memory captures.
+captures/
+rng-*.csv
+match-*.json
+
+# Local tools and build output.
+__pycache__/
+*.pyc
+bin/
+/y2k
+coverage.out
+.DS_Store

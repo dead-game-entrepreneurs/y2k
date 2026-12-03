@@ -1,0 +1,53 @@
+name: y2k
+
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: y2k
+      POSTGRES_USER: y2k
+      POSTGRES_PASSWORD: ${Y2K_POSTGRES_PASSWORD:?set Y2K_POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${Y2K_PG_PORT:-55434}:5432"
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U y2k -d y2k"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  y2k:
+    build: .
+    image: y2k:local
+    network_mode: host
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    user: "${Y2K_UID:-1000}:${Y2K_GID:-1000}"
+    environment:
+      Y2K_GAME: ${Y2K_GAME:-nba2k12}
+      Y2K_BIND: ${Y2K_BIND:-127.0.0.1}
+      Y2K_PORT: ${Y2K_PORT:-}
+      Y2K_ELF: ${Y2K_ELF:-}
+      Y2K_DATABASE_URL: postgres://y2k@127.0.0.1:${Y2K_PG_PORT:-55434}/y2k?sslmode=disable
+      PGPASSWORD: ${Y2K_POSTGRES_PASSWORD:?set Y2K_POSTGRES_PASSWORD in .env}
+      Y2K_TEST_ACCOUNT: ${Y2K_TEST_ACCOUNT:-2KTest}
+      Y2K_TEST_PASSWORD: ${Y2K_TEST_PASSWORD:-}
+      Y2K_PEER_ACCOUNT: ${Y2K_PEER_ACCOUNT:-}
+      Y2K_PEER_PASSWORD: ${Y2K_PEER_PASSWORD:-}
+    volumes:
+      - ./disc:/disc:ro,Z
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  postgres:
