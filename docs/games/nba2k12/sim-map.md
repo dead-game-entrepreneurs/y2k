@@ -77,7 +77,7 @@ unresolved indirect calls.
 | 23 | `0x0011e110` | 842 | 352 | 50 | 27 | 19 | Also reaches the script timers |
 | | 13 others | 40 | 17 | 12 | 0 | 3 | |
 
-[rng-draw-functions.csv](data/rng-draw-functions.csv) lists the 131
+[gameplay-rng-callers.csv](data/gameplay-rng-callers.csv) lists the 131
 functions that call `0x004c6bf8` or `0x004c6c60`, with their subsystem, depth
 and float counts. Three functions under `0x00202b90` hold 70 of the 258
 sites: `0x0021c980` (32), `0x002b48e0` (29) and `0x0023e0a8` (9).
