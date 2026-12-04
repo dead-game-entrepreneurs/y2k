@@ -27,6 +27,14 @@ const (
 	// kind except gameplay input (4).
 	datagramInputKind = 4
 	datagramSenderEnd = datagramHeaderSize + 1 + 8
+	// Probe frames from 0x001f63e8 are u32le(27), kind, sender ID, the
+	// target's advertisement ID and a timestamp. The responder at 0x001f66d0
+	// echoes the last 16 bytes in kind 2.
+	probeFrameSize  = 29
+	probeHeader     = 27
+	probeRequest    = 1
+	probeResponse   = 2
+	probeEchoOffset = datagramSenderEnd
 )
 
 // gameRelay forwards native peer UDP between two introduced players. In
@@ -106,8 +114,8 @@ func (r *gameRelay) serve(ctx context.Context) error {
 			r.log.Warn("relay read", "err", err)
 			continue
 		}
-		if dst, ok := r.route(buffer[:n], src, time.Now()); ok {
-			if _, err := r.conn.WriteToUDPAddrPort(buffer[:n], dst); err != nil {
+		if dst, payload, ok := r.route(buffer[:n], src, time.Now()); ok {
+			if _, err := r.conn.WriteToUDPAddrPort(payload, dst); err != nil {
 				r.log.Warn("relay write", "err", err, "dst", dst)
 			}
 		}
@@ -163,9 +171,15 @@ func (r *gameRelay) sweep(now time.Time) {
 }
 
 // route learns a sender's UDP source from its player ID and returns where to
-// forward the datagram. A source is accepted only from the IPv4 address of
-// that player's authenticated control connection.
-func (r *gameRelay) route(data []byte, src netip.AddrPort, now time.Time) (netip.AddrPort, bool) {
+// send what. A source is accepted only from the IPv4 address of that player's
+// authenticated control connection. Most datagrams are forwarded unchanged.
+//
+// The relay answers kind 1 probes itself once the partner's endpoint is
+// known. The title drops candidates whose probe round trip exceeds 200 ms
+// (0x001a4720), and a relayed probe would cross both players' paths to the
+// relay. Answering here measures only the searcher's leg; gameplay still
+// travels the full relayed path and the title's adaptive input delay covers it.
+func (r *gameRelay) route(data []byte, src netip.AddrPort, now time.Time) (netip.AddrPort, []byte, bool) {
 	src = netip.AddrPortFrom(src.Addr().Unmap(), src.Port())
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -186,18 +200,24 @@ func (r *gameRelay) route(data []byte, src netip.AddrPort, now time.Time) (netip
 		}
 	}
 	if !known {
-		return netip.AddrPort{}, false
+		return netip.AddrPort{}, nil, false
 	}
 	p := r.pairs[player]
 	if p == nil {
 		delete(r.routes, src)
-		return netip.AddrPort{}, false
+		return netip.AddrPort{}, nil, false
 	}
 	from, to := p.end(player)
 	if from.addr != src || !to.addr.IsValid() {
-		return netip.AddrPort{}, false
+		return netip.AddrPort{}, nil, false
+	}
+	p.last = now
+	if len(data) == probeFrameSize && binary.LittleEndian.Uint32(data) == probeHeader && data[datagramHeaderSize] == probeRequest {
+		reply := binary.LittleEndian.AppendUint32(make([]byte, 0, probeFrameSize), probeHeader)
+		reply = append(reply, probeResponse)
+		reply = binary.LittleEndian.AppendUint64(reply, to.player)
+		return src, append(reply, data[probeEchoOffset:]...), true
 	}
 	from.sent++
-	p.last = now
-	return to.addr, true
+	return to.addr, data, true
 }

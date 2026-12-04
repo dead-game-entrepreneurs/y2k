@@ -27,6 +27,15 @@ func probe(kind byte, sender, advertisement uint64) []byte {
 	return binary.LittleEndian.AppendUint64(frame, 0)
 }
 
+// handshake builds a kind 0 datagram, which carries the sender ID like every
+// kind except gameplay input.
+func handshake(sender uint64) []byte {
+	frame := binary.LittleEndian.AppendUint32(nil, 17)
+	frame = append(frame, 0)
+	frame = binary.LittleEndian.AppendUint64(frame, sender)
+	return binary.LittleEndian.AppendUint64(frame, 1)
+}
+
 func TestRelayRoutesIntroducedPlayers(t *testing.T) {
 	relay := quietRelay("203.0.113.50")
 	host := &lobbySession{player: vc.Player{ID: 1}, peerIP: netip.MustParseAddr("198.51.100.1")}
@@ -34,38 +43,48 @@ func TestRelayRoutesIntroducedPlayers(t *testing.T) {
 	hostUDP := netip.MustParseAddrPort("198.51.100.1:23658")
 	guestUDP := netip.MustParseAddrPort("192.0.2.2:40000") // remapped by the guest's NAT
 	now := time.Now()
+	route := func(data []byte, src netip.AddrPort) (netip.AddrPort, []byte, bool) {
+		t.Helper()
+		return relay.route(data, src, now)
+	}
 
-	if _, ok := relay.route(probe(2, 1, 9), hostUDP, now); ok {
+	if _, _, ok := route(probe(2, 1, 9), hostUDP); ok {
 		t.Fatal("routed a datagram before the players were introduced")
 	}
 	relay.pair(guest, host)
-	if _, ok := relay.route(probe(2, 1, 9), hostUDP, now); ok {
+	// The host's punch after its 0x06 notice proves its endpoint; the guest
+	// is not known yet.
+	if _, _, ok := route(probe(2, 1, 9), hostUDP); ok {
 		t.Fatal("forwarded to a guest whose address is unknown")
 	}
 	// A forged sender ID from another address does not take the guest's route.
-	if _, ok := relay.route(probe(1, 2, 9), netip.MustParseAddrPort("203.0.113.99:23658"), now); ok {
+	if _, _, ok := route(handshake(2), netip.MustParseAddrPort("203.0.113.99:23658")); ok {
 		t.Fatal("bound a guest route from the wrong IPv4")
 	}
-	if dst, ok := relay.route(probe(1, 2, 9), guestUDP, now); !ok || dst != hostUDP {
-		t.Fatalf("guest probe routed to %v, %t", dst, ok)
+	// The relay answers the guest's probe itself, as the host would.
+	if dst, reply, ok := route(probe(1, 2, 9), guestUDP); !ok || dst != guestUDP || !bytes.Equal(reply, probe(2, 1, 9)) {
+		t.Fatalf("probe answer = %v %x %t", dst, reply, ok)
+	}
+	if dst, data, ok := route(handshake(2), guestUDP); !ok || dst != hostUDP || !bytes.Equal(data, handshake(2)) {
+		t.Fatalf("guest handshake routed to %v, %t", dst, ok)
 	}
 	// Gameplay input (kind 4) and acknowledgements carry no sender ID.
 	input := append(binary.LittleEndian.AppendUint32(nil, 3), datagramInputKind, 5, 0)
-	if dst, ok := relay.route(input, hostUDP, now); !ok || dst != guestUDP {
+	if dst, _, ok := route(input, hostUDP); !ok || dst != guestUDP {
 		t.Fatalf("host input routed to %v, %t", dst, ok)
 	}
 	ack := binary.LittleEndian.AppendUint32(nil, datagramAck|7)
-	if dst, ok := relay.route(ack, guestUDP, now); !ok || dst != hostUDP {
+	if dst, _, ok := route(ack, guestUDP); !ok || dst != hostUDP {
 		t.Fatalf("guest ack routed to %v, %t", dst, ok)
 	}
-	if _, ok := relay.route(input, netip.MustParseAddrPort("192.0.2.2:40001"), now); ok {
+	if _, _, ok := route(input, netip.MustParseAddrPort("192.0.2.2:40001")); ok {
 		t.Fatal("routed input from an unproven port")
 	}
 
 	// A new introduction replaces the pairing, and idle pairings expire.
 	other := &lobbySession{player: vc.Player{ID: 3}, peerIP: netip.MustParseAddr("192.0.2.3")}
 	relay.pair(host, other)
-	if _, ok := relay.route(probe(1, 2, 9), guestUDP, now); ok {
+	if _, _, ok := route(handshake(2), guestUDP); ok {
 		t.Fatal("old guest still routed after the host was paired again")
 	}
 	relay.sweep(now.Add(relayIdle + time.Second))
@@ -101,45 +120,38 @@ func TestRelayForwardsOverUDP(t *testing.T) {
 	hostConn, guestConn := dial(), dial()
 	loopback := netip.MustParseAddr("127.0.0.1")
 	relay.pair(&lobbySession{player: vc.Player{ID: 1}, peerIP: loopback}, &lobbySession{player: vc.Player{ID: 2}, peerIP: loopback})
-
 	send := func(conn *net.UDPConn, data []byte) {
 		t.Helper()
 		if _, err := conn.WriteToUDP(data, relayAddr); err != nil {
 			t.Fatal(err)
 		}
 	}
-	receive := func(conn *net.UDPConn) []byte {
+	// Retry until the relay has learned both endpoints, as the stock client
+	// resends probes.
+	exchange := func(from, to *net.UDPConn, data []byte) []byte {
 		t.Helper()
-		conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 		buffer := make([]byte, 64)
-		n, from, err := conn.ReadFromUDP(buffer)
-		if err != nil {
-			t.Fatal(err)
+		for range 20 {
+			send(from, data)
+			to.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+			if n, addr, err := to.ReadFromUDP(buffer); err == nil {
+				if addr.Port != relayAddr.Port {
+					t.Fatalf("datagram came from %v, not the relay", addr)
+				}
+				return buffer[:n]
+			}
 		}
-		if from.Port != relayAddr.Port {
-			t.Fatalf("datagram came from %v, not the relay", from)
-		}
-		return buffer[:n]
+		t.Fatal("no datagram arrived")
+		return nil
 	}
 	send(hostConn, probe(2, 1, 9)) // the host's punch after its 0x06 notice
-	// Retry until the host's route is learned, as the stock client does.
-	want := probe(1, 2, 9)
-	var got []byte
-	for range 20 {
-		send(guestConn, want)
-		hostConn.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
-		buffer := make([]byte, 64)
-		if n, _, err := hostConn.ReadFromUDP(buffer); err == nil {
-			got = buffer[:n]
-			break
-		}
+	if got := exchange(guestConn, guestConn, probe(1, 2, 9)); !bytes.Equal(got, probe(2, 1, 9)) {
+		t.Fatalf("guest probe answer %x", got)
 	}
-	if !bytes.Equal(got, want) {
-		t.Fatalf("host received %x, want %x", got, want)
+	if got := exchange(guestConn, hostConn, handshake(2)); !bytes.Equal(got, handshake(2)) {
+		t.Fatalf("host received %x", got)
 	}
-	reply := probe(2, 1, 9)
-	send(hostConn, reply)
-	if got := receive(guestConn); !bytes.Equal(got, reply) {
+	if got := exchange(hostConn, guestConn, handshake(1)); !bytes.Equal(got, handshake(1)) {
 		t.Fatalf("guest received %x", got)
 	}
 }

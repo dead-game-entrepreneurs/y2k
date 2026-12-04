@@ -35,6 +35,14 @@ send their stock datagrams to the relay.
 - Datagrams are forwarded unchanged from the relay's port `23658`, which the
   clients expect as the peer port. Advertisement IDs, sender IDs and gameplay
   payloads pass through.
+- The relay answers kind 1 probes itself once the partner's endpoint is
+  known, echoing the advertisement ID and timestamp in kind 2 with the
+  partner's player ID. `0x001a4720` drops candidates whose probe round trip
+  exceeds 200 ms, and a relayed probe would cross both players' paths. In the
+  first hosted test the paths were 106 ms and 221 ms, so both clients
+  rejected each other. Answering locally measures only the searcher's path to
+  the relay, so the player closer to the relay should search while the other
+  hosts. Gameplay still takes the full relayed path.
 - A pairing with no forwarded datagram for 60 seconds is removed. The server
   logs `relay pair`, `relay endpoint` and `relay pair closed` with datagram
   counts.
