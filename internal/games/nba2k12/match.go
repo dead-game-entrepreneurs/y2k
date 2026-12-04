@@ -37,19 +37,13 @@ type matchAttribute struct {
 }
 
 // compatibleVersion compares the version words from 0x00195c08. Bits 0-15
-// hold the build value 0x27 and bits 16-30 hold the truncated measured refresh
+// hold the build value 0x27 and bits 16-26 hold the truncated measured refresh
 // rate, with 0x8000000 set by 0x001a7118. Real consoles report 60 Hz on NTSC
-// while PCSX2 can report 59, so allow a one-hertz difference.
+// while PCSX2 can report 59. Gameplay uses a fixed 1/30 s step and the server
+// accepts only the US build, so the refresh rate is ignored.
 func compatibleVersion(a, b uint64) bool {
-	if a == b {
-		return true
-	}
-	const flag = 0x8000000
-	if a&0xffff != b&0xffff || a&flag != b&flag || a>>31 != b>>31 {
-		return false
-	}
-	rateA, rateB := int64(a>>16&0x7ff), int64(b>>16&0x7ff)
-	return rateA-rateB <= 1 && rateB-rateA <= 1
+	const rate = 0x7ff << 16
+	return a&^rate == b&^rate
 }
 
 // describeAttributes renders tags and numeric values for the server log.

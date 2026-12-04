@@ -92,15 +92,15 @@ func TestSimultaneousQuickMatchKeepsOneHost(t *testing.T) {
 	}
 }
 
-func TestCompatibleVersionAllowsOneHertz(t *testing.T) {
+func TestCompatibleVersionIgnoresRefreshRate(t *testing.T) {
 	for _, tc := range []struct {
 		a, b uint64
 		want bool
 	}{
 		{0x3b0027, 0x3c0027, true}, // PCSX2 59 Hz and console 60 Hz
 		{0x3c0027, 0x3c0027, true},
-		{0x3a0027, 0x3c0027, false},  // 58 Hz
-		{0x320027, 0x3c0027, false},  // PAL 50 Hz
+		{0x3a0027, 0x3c0027, true},   // 58 Hz
+		{0x320027, 0x3c0027, true},   // 50 Hz
 		{0x3b0028, 0x3c0027, false},  // different build value
 		{0x83b0027, 0x3c0027, false}, // flag from 0x001a7118
 	} {
