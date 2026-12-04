@@ -154,9 +154,14 @@ decides the outcome.
 | --- | --- | --- |
 | PS2 against PCSX2, frame 2037 | `0x001d7954`, `0x001d7ab0` in `0x001d77b8`; `0x00114638` in `0x00114560` | Subsystems 18 and 19 (state and script timers), confirmed live |
 | Unicorn rounding experiment | Up to three draws in `0x003759d8` | Subsystem 7 (shoe squeaks) |
+| Two PS2s through the relay, relay frame 4780 | Not logged | Unknown |
 
-Both live suspects decide when to draw by comparing an accumulated float
-timer with a threshold.
+Both live suspects in the PCSX2 capture decide when to draw by comparing an
+accumulated float timer with a threshold. The match between [two real
+consoles](lockstep.md#two-consoles-through-the-relay) shows that the
+simulation also diverges without any float difference. Some draw depends on
+state that differs between machines, such as wall-clock callbacks or the
+local player. The float timers may be only part of the PCSX2 problem.
 
 ## Next steps
 
@@ -172,6 +177,12 @@ timer with a threshold.
    rendering is not.
 4. Use relay captures and RNG logger dumps to confirm which candidates diverge
    between a PS2 and PCSX2, then make only those calculations match the PS2.
+5. Find the draw behind the console-against-console desync. Two PCSX2
+   instances with the same settings compute the same floats, so a split
+   between them through the relay is the same machine-dependent bug. Run
+   both with the RNG logger and compare the logs at the first differing
+   marker. Add latency, because the console match diverged with about 730 ms
+   between players.
 
 ## Regenerating
 

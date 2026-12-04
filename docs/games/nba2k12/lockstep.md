@@ -124,6 +124,38 @@ The [simulation map](sim-map.md) places both functions in the gameplay world
 update (`0x003a42b8`) and lists every function there that draws from the
 gameplay RNG.
 
+## Two consoles through the relay
+
+On 2026-12-04 a tester played a ranked Quick Match between two real PS2s
+behind one home router, through the forced relay with the sync marker masked.
+The relay measured about 365 ms of UDP round trip to each console, so input
+crossed about 730 ms between them, and the match ran at about 24 frames per
+second instead of 30.
+
+- The relay compared 900 frames at each of frames 1071, 2003, 2942 and 3868
+  with no mismatch.
+- At relay frame 4780, 3 minutes 13 seconds into the input stream, the markers
+  were 16 and 27. From then on almost every frame differed. Because the
+  markers were masked, neither console ended the match.
+- Each side sent about 5,900 input datagrams. There were no resend requests,
+  every repeated copy of a frame was identical, and neither stream had a stall
+  near the divergence. The game-state byte (offset 2) and the flag bits
+  (offsets 3–4) agreed on both sides up to and after the divergence.
+- One console's pad stayed at rest all match. The other changed input 11 to 17
+  record frames before the divergence and then held it.
+
+Two consoles compute identical floats, so this desync is not an emulation
+difference. Some part of the simulation depends on state that differs between
+the two machines. Likely sources are code driven by wall-clock time rather
+than game frames, such as audio, commentary or disc streaming callbacks, and
+code that branches on which player is local. Lockstep stalls happen at
+different moments on each console, and the high latency made them frequent.
+
+The input delay (`ee08`) was not captured, so the simulated frame behind the
+first differing marker is not known. Frame labels in this relay capture have
+not been checked against the game's `ee00`. The timing byte that the game
+sends every 256 frames falls 128 frames off the relay's numbering.
+
 ## Known RNG hazard
 
 `0x00375cf0` updates shoe squeaks during live play. For each player it
@@ -133,7 +165,8 @@ RNG. The draw count depends only on simulation state and the earlier draws.
 The audio calls come after the draws, and their results are ignored.
 
 Two real consoles compute identical floats, so this path stays in step on
-hardware. Under emulation, a one-ULP difference near the threshold changes the
+hardware, although [two consoles still desynced](#two-consoles-through-the-relay)
+for another reason. Under emulation, a one-ULP difference near the threshold changes the
 draw count. A Unicorn harness reproduced that by switching the FPU rounding
 mode. Two PCSX2 instances need bit-identical float results, so use the same
 build and the same EE and VU rounding and clamping settings. PCSX2's game
