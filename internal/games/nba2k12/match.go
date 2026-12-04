@@ -3,6 +3,8 @@ package nba2k12
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -32,6 +34,19 @@ type matchAdvertisement struct {
 type matchAttribute struct {
 	tag   uint32
 	value []byte
+}
+
+// describeAttributes renders tags and numeric values for the server log.
+func describeAttributes(fields []matchAttribute) []string {
+	out := make([]string, 0, len(fields))
+	for _, field := range fields {
+		if number, ok := field.number(); ok {
+			out = append(out, fmt.Sprintf("%#x=%d", field.tag, number))
+		} else {
+			out = append(out, fmt.Sprintf("%#x:%dB", field.tag, len(field.value)))
+		}
+	}
+	return out
 }
 
 // The final words of both request headers contain the attribute count and
@@ -89,6 +104,8 @@ func (s *lobbySession) publishMatch(payload []byte) [][]byte {
 			options = bytes.Clone(field.value)
 		}
 	}
+	slog.Info("match published", "player", s.player.ID, "private", privacy, "games", values[1], "rating", values[2],
+		"version", values[3], "max_games", values[7], "min_rating", values[8], "attributes", describeAttributes(fields))
 	if values[5] != s.player.ID {
 		return [][]byte{{1, 0, 0, 0}}
 	}
@@ -151,12 +168,18 @@ func (s *lobbySession) searchMatches(payload []byte) [][]byte {
 	s.lobby.mu.Lock()
 	defer s.lobby.mu.Unlock()
 	ids := make([]uint64, 0, len(s.lobby.matches))
+	var skipped []string
 	for id, match := range s.lobby.matches {
 		if !match.private && match.host.player.ID != s.player.ID &&
 			match.version == version && match.games <= maxGames && match.rating >= minRating {
 			ids = append(ids, id)
+		} else if match.host.player.ID != s.player.ID {
+			skipped = append(skipped, fmt.Sprintf("host=%d private=%t version=%d games=%d rating=%d",
+				match.host.player.ID, match.private, match.version, match.games, match.rating))
 		}
 	}
+	slog.Info("match search", "player", s.player.ID, "mode", mode, "version", version, "max_games", maxGames,
+		"min_rating", minRating, "found", len(ids), "skipped", skipped)
 	slices.Sort(ids)
 	ids = ids[:min(uint32(len(ids)), limit)]
 	binary.LittleEndian.PutUint32(body[4:], matchSearchComplete|uint32(len(ids)))
