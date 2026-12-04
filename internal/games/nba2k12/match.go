@@ -36,16 +36,6 @@ type matchAttribute struct {
 	value []byte
 }
 
-// compatibleVersion compares the version words from 0x00195c08. Bits 0-15
-// hold the build value 0x27 and bits 16-26 hold the truncated measured refresh
-// rate, with 0x8000000 set by 0x001a7118. Real consoles report 60 Hz on NTSC
-// while PCSX2 can report 59. Gameplay uses a fixed 1/30 s step and the server
-// accepts only the US build, so the refresh rate is ignored.
-func compatibleVersion(a, b uint64) bool {
-	const rate = 0x7ff << 16
-	return a&^rate == b&^rate
-}
-
 // describeAttributes renders tags and numeric values for the server log.
 func describeAttributes(fields []matchAttribute) []string {
 	out := make([]string, 0, len(fields))
@@ -181,7 +171,7 @@ func (s *lobbySession) searchMatches(payload []byte) [][]byte {
 	var skipped []string
 	for id, match := range s.lobby.matches {
 		if !match.private && match.host.player.ID != s.player.ID &&
-			compatibleVersion(match.version, version) && match.games <= maxGames && match.rating >= minRating {
+			match.games <= maxGames && match.rating >= minRating {
 			ids = append(ids, id)
 		} else if match.host.player.ID != s.player.ID {
 			skipped = append(skipped, fmt.Sprintf("host=%d private=%t version=%d games=%d rating=%d",
@@ -292,7 +282,7 @@ func (s *lobbySession) probeMatches(payload []byte) [][]byte {
 		if !found && s.lobbyProbe(id) {
 			status = 1
 		} else if searching && found && !searcher.private && !candidate.private &&
-			candidate.host.player.ID != s.player.ID && compatibleVersion(candidate.version, searcher.version) &&
+			candidate.host.player.ID != s.player.ID &&
 			!candidate.host.probedMatch(s.matchID) {
 			status = 1
 			s.probed = matchProbe{id, time.Now()}

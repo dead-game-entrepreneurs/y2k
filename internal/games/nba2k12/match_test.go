@@ -92,20 +92,17 @@ func TestSimultaneousQuickMatchKeepsOneHost(t *testing.T) {
 	}
 }
 
-func TestCompatibleVersionIgnoresRefreshRate(t *testing.T) {
-	for _, tc := range []struct {
-		a, b uint64
-		want bool
-	}{
-		{0x3b0027, 0x3c0027, true}, // PCSX2 59 Hz and console 60 Hz
-		{0x3c0027, 0x3c0027, true},
-		{0x3a0027, 0x3c0027, true},   // 58 Hz
-		{0x320027, 0x3c0027, true},   // 50 Hz
-		{0x3b0028, 0x3c0027, false},  // different build value
-		{0x83b0027, 0x3c0027, false}, // flag from 0x001a7118
-	} {
-		if got := compatibleVersion(tc.a, tc.b); got != tc.want || compatibleVersion(tc.b, tc.a) != tc.want {
-			t.Errorf("compatibleVersion(%#x, %#x) = %t, want %t", tc.a, tc.b, got, tc.want)
-		}
+func TestQuickMatchIgnoresVersionAttribute(t *testing.T) {
+	lobby := &lobbyService{matches: make(map[uint64]matchAdvertisement)}
+	var notices []vc.Frame
+	host := &lobbySession{lobby: lobby, player: vc.Player{ID: 1}, peerIP: netip.MustParseAddr("192.0.2.1"), matchID: 10,
+		notify: func(frame vc.Frame) { notices = append(notices, frame) }}
+	searcher := &lobbySession{lobby: lobby, player: vc.Player{ID: 2}, peerIP: netip.MustParseAddr("192.0.2.2"), matchID: 11}
+	lobby.matches[10] = matchAdvertisement{host: host, version: 0x3c0027}     // PS2
+	lobby.matches[11] = matchAdvertisement{host: searcher, version: 0x3b0027} // PCSX2 with nearest division
+	replies := searcher.Replies(context.Background(), vc.Frame{Opcode: 0x06,
+		Payload: binary.LittleEndian.AppendUint64(binary.LittleEndian.AppendUint32(nil, 1), 10)})
+	if len(replies) != 1 || binary.LittleEndian.Uint32(replies[0][8:]) != 1 || len(notices) != 1 {
+		t.Fatalf("0x86 = %x with %d host notices", replies, len(notices))
 	}
 }

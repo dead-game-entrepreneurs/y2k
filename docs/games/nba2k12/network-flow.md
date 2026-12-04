@@ -203,12 +203,13 @@ searched again. The server accepts only the first introduction of a pair for
 player stays host.
 
 The version attribute (tag 3) comes from `0x00195c08`. Bits 0–15 hold `0x27`
-and bits 16–30 hold the truncated measured refresh rate, with `0x8000000` set
-by `0x001a7118`. A hosted test logged 60 Hz (`0x3c0027`) from a PS2 and 59 Hz
-(`0x3b0027`) from PCSX2. Quick Match ignores the refresh rate and keeps the
-other bits exact. Gameplay uses a fixed 1/30 s step, and the server accepts
-only the US build. Lobby challenges still compare the word exactly in the
-client (`0x00199540`, decline reason 9).
+and bits 16–30 hold `(int)(1.0 / frame time)`, with `0x8000000` set by
+`0x001a7118`. The frame time is `1.0 / 60` from the video mode table at
+`0x004d9588`, so the value records float division rounding rather than the
+display: a PS2 reports 60 (`0x3c0027`) and PCSX2 reports 59 (`0x3b0027`) unless
+its EE division rounding is set to Chop. The server does not filter Quick Match
+on this attribute. Lobby challenges still compare it in the client
+(`0x00199540`, decline reason 9).
 
 ## UDP and peer path
 
