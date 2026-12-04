@@ -17,6 +17,9 @@ const (
 	matchModeFiltered      = 3
 	matchSearchComplete    = 0x80000000
 	maxMatchProbes         = 128 // retail candidate ID buffer at 0x001f6878
+	// Two players who search at once each find the other's advertisement.
+	// The first introduction wins for this long.
+	crossProbeWindow = 30 * time.Second
 )
 
 type matchAdvertisement struct {
@@ -219,6 +222,18 @@ func (s *lobbySession) notifyMatchHost(host *lobbySession, id uint64) {
 	host.notify(vc.Frame{Opcode: 0x06, Payload: append(notice, ip[:]...)})
 }
 
+type matchProbe struct {
+	id uint64
+	at time.Time
+}
+
+// probedMatch reports whether this player recently asked to join match id.
+// It runs while the lobby lock is held. Refusing the reverse introduction
+// leaves the other player as host instead of both acting as host and joiner.
+func (s *lobbySession) probedMatch(id uint64) bool {
+	return id != 0 && s.probed.id == id && time.Since(s.probed.at) < crossProbeWindow
+}
+
 func (s *lobbySession) probeMatches(payload []byte) [][]byte {
 	if len(payload) < 4 || (len(payload)-4)%8 != 0 {
 		return nil
@@ -244,8 +259,10 @@ func (s *lobbySession) probeMatches(payload []byte) [][]byte {
 		if !found && s.lobbyProbe(id) {
 			status = 1
 		} else if searching && found && !searcher.private && !candidate.private &&
-			candidate.host.player.ID != s.player.ID && candidate.version == searcher.version {
+			candidate.host.player.ID != s.player.ID && candidate.version == searcher.version &&
+			!candidate.host.probedMatch(s.matchID) {
 			status = 1
+			s.probed = matchProbe{id, time.Now()}
 			s.introduceRanked(candidate.host)
 			s.notifyMatchHost(candidate.host, id)
 		}

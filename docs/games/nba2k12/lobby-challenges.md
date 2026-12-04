@@ -78,8 +78,8 @@ would fill, so the server sends no reply.
 ## Players behind one NAT
 
 The `0x01` and `0x02` login requests end with two `u32` words. The first is
-the console's interface IPv4 from `0x00509380`, packed as
-`a<<24 | b<<16 | c<<8 | d`. When two players share a public IPv4 and both
+the console's interface IPv4 from `0x00509380`, in network byte order on the
+wire. When two players share a public IPv4 and both
 reported private addresses, the server gives each the other's LAN address in
 `0xb6`, in `0x06` host notices and in Quick Match `0xb3` rows. Otherwise it
 uses the public address. The server log shows the reported address as `lan`

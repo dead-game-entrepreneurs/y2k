@@ -38,6 +38,7 @@ type lobbySession struct {
 	info          [memberInfoSize]byte
 	matchID       uint64
 	probeID       uint64
+	probed        matchProbe
 	introductions map[*lobbySession]time.Time
 	registration  rankedRegistration
 	ranked        *registeredMatch

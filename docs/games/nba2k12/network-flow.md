@@ -196,6 +196,12 @@ searcher's IPv4 address. The searcher gets `0x86` with a 64-bit match ID
 and 32-bit readiness flag. This starts the direct UDP probes on port
 `23658`. Private invitations use a separate path.
 
+Two players who start Quick Match in the same second each find the other's
+advertisement and both send `0x06`. In a hosted test both then withdrew and
+searched again. The server accepts only the first introduction of a pair for
+30 seconds and answers the reverse request with readiness 0, so the second
+player stays host.
+
 ## UDP and peer path
 
 `0x00194f68` creates one datagram worker bound to local UDP `23658`.

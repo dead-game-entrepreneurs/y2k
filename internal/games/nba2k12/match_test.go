@@ -61,3 +61,33 @@ func TestPrivateMatchSearchIntroducesAcceptedGuest(t *testing.T) {
 		t.Fatalf("expected a host notice with match ID and guest IPv4, got %+v", notices)
 	}
 }
+
+func TestSimultaneousQuickMatchKeepsOneHost(t *testing.T) {
+	lobby := &lobbyService{matches: make(map[uint64]matchAdvertisement)}
+	var aliceFrames, bobFrames []vc.Frame
+	alice := &lobbySession{lobby: lobby, player: vc.Player{ID: 1}, peerIP: netip.MustParseAddr("192.0.2.1"), matchID: 10,
+		notify: func(frame vc.Frame) { aliceFrames = append(aliceFrames, frame) }}
+	bob := &lobbySession{lobby: lobby, player: vc.Player{ID: 2}, peerIP: netip.MustParseAddr("192.0.2.2"), matchID: 11,
+		notify: func(frame vc.Frame) { bobFrames = append(bobFrames, frame) }}
+	lobby.matches[10] = matchAdvertisement{host: alice, version: 3}
+	lobby.matches[11] = matchAdvertisement{host: bob, version: 3}
+	probe := func(from *lobbySession, id uint64) uint32 {
+		t.Helper()
+		replies := from.Replies(context.Background(), vc.Frame{Opcode: 0x06,
+			Payload: binary.LittleEndian.AppendUint64(binary.LittleEndian.AppendUint32(nil, 1), id)})
+		if len(replies) != 1 || len(replies[0]) != 12 {
+			t.Fatalf("0x86 = %x", replies)
+		}
+		return binary.LittleEndian.Uint32(replies[0][8:])
+	}
+	if probe(alice, 11) != 1 || len(bobFrames) != 1 {
+		t.Fatalf("first introduction failed; Bob received %d notices", len(bobFrames))
+	}
+	if probe(bob, 10) != 0 || len(aliceFrames) != 0 {
+		t.Fatalf("crossed introduction was accepted; Alice received %d notices", len(aliceFrames))
+	}
+	alice.probed.at = time.Now().Add(-time.Minute)
+	if probe(bob, 10) != 1 || len(aliceFrames) != 1 {
+		t.Fatal("a later search after the window was refused")
+	}
+}

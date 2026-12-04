@@ -21,8 +21,8 @@ func TestLoginRecordsReportedLANAddress(t *testing.T) {
 	const version = 0x20040615
 	payload := binary.LittleEndian.AppendUint32(nil, version)
 	payload = append(payload, "Player\x00"...)
-	// 0x00509380 packs 192.168.2.10 as a<<24|b<<16|c<<8|d.
-	payload = binary.LittleEndian.AppendUint32(payload, 0xc0a8020a)
+	// Retail clients on 192.168.100.77 logged these bytes in this order.
+	payload = append(payload, 192, 168, 2, 10)
 	payload = binary.LittleEndian.AppendUint32(payload, 0x12345678)
 	login := NewLogin(missingAccounts{}, [8]byte{}, version)
 	if _, _, err := login.Handle(context.Background(), LoginRequest, payload); err != nil {
