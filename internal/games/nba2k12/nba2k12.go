@@ -36,7 +36,7 @@ func Definition() game.Definition {
 		TitleID: titleID, Version: 0x20040615, Port: 3659,
 		DefaultELF: "disc/nba2k12/SLUS_219.50", LoadMaterial: loadMaterial,
 		OpenSession: func(player vc.Player, endpoint game.Endpoint, notify func(vc.Frame), services game.Services) game.Session {
-			return &lobbySession{lobby: &lobby, player: player, peerIP: endpoint.Public, lanIP: endpoint.LAN, notify: notify, services: services}
+			return &lobbySession{lobby: &lobby, player: player, peerIP: endpoint.Public, lanIP: endpoint.LAN, rtt: endpoint.RTT, notify: notify, services: services}
 		},
 		OpenRelay: func(bind, public netip.Addr, log *slog.Logger) (func(context.Context) error, error) {
 			relay := newGameRelay(public, log)

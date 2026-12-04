@@ -30,11 +30,18 @@ const (
 	// Probe frames from 0x001f63e8 are u32le(27), kind, sender ID, the
 	// target's advertisement ID and a timestamp. The responder at 0x001f66d0
 	// echoes the last 16 bytes in kind 2.
-	probeFrameSize  = 29
-	probeHeader     = 27
-	probeRequest    = 1
-	probeResponse   = 2
-	probeEchoOffset = datagramSenderEnd
+	probeFrameSize   = 29
+	probeHeader      = 27
+	probeRequest     = 1
+	probeResponse    = 2
+	probeEchoOffset  = datagramSenderEnd
+	probeStampOffset = probeEchoOffset + 8
+	// 0x004f5360 converts timer ticks to seconds at 9.216 MHz.
+	ticksPerMillisecond = 9216
+	// The echoed timestamp is advanced by this share of the searcher's TCP
+	// round trip, so the title measures a fraction of the real latency and
+	// never a timestamp from its future.
+	probeCredit = 0.75
 )
 
 // gameRelay forwards native peer UDP between two introduced players. In
@@ -52,6 +59,7 @@ type gameRelay struct {
 
 type relayEnd struct {
 	player uint64
+	rtt    func() time.Duration
 	ip     netip.Addr     // authenticated TCP peer address
 	addr   netip.AddrPort // learned UDP source, once proven
 	sent   uint64
@@ -136,11 +144,18 @@ func (r *gameRelay) pair(a, b *lobbySession) {
 	r.removeLocked(a.player.ID, "replaced")
 	r.removeLocked(b.player.ID, "replaced")
 	p := &relayPair{
-		ends: [2]relayEnd{{player: a.player.ID, ip: a.peerIP}, {player: b.player.ID, ip: b.peerIP}},
+		ends: [2]relayEnd{{player: a.player.ID, rtt: a.rtt, ip: a.peerIP}, {player: b.player.ID, rtt: b.rtt, ip: b.peerIP}},
 		last: time.Now(),
 	}
 	r.pairs[a.player.ID], r.pairs[b.player.ID] = p, p
-	r.log.Info("relay pair", "players", []uint64{a.player.ID, b.player.ID})
+	rtt := func(s *lobbySession) time.Duration {
+		if s.rtt == nil {
+			return 0
+		}
+		return s.rtt()
+	}
+	r.log.Info("relay pair", "players", []uint64{a.player.ID, b.player.ID},
+		"tcp_rtt", []string{rtt(a).String(), rtt(b).String()})
 }
 
 func (r *gameRelay) removeLocked(player uint64, reason string) {
@@ -179,6 +194,8 @@ func (r *gameRelay) sweep(now time.Time) {
 // (0x001a4720), and a relayed probe would cross both players' paths to the
 // relay. Answering here measures only the searcher's leg; gameplay still
 // travels the full relayed path and the title's adaptive input delay covers it.
+// The echoed timestamp is also advanced by part of the searcher's own round
+// trip, so a player far from the relay still passes the 200 ms check.
 func (r *gameRelay) route(data []byte, src netip.AddrPort, now time.Time) (netip.AddrPort, []byte, bool) {
 	src = netip.AddrPortFrom(src.Addr().Unmap(), src.Port())
 	r.mu.Lock()
@@ -216,7 +233,13 @@ func (r *gameRelay) route(data []byte, src netip.AddrPort, now time.Time) (netip
 		reply := binary.LittleEndian.AppendUint32(make([]byte, 0, probeFrameSize), probeHeader)
 		reply = append(reply, probeResponse)
 		reply = binary.LittleEndian.AppendUint64(reply, to.player)
-		return src, append(reply, data[probeEchoOffset:]...), true
+		reply = append(reply, data[probeEchoOffset:]...)
+		// A zero timestamp marks a punch without a latency sample.
+		if stamp := binary.LittleEndian.Uint64(reply[probeStampOffset:]); stamp != 0 && from.rtt != nil {
+			credit := float64(from.rtt().Milliseconds()) * probeCredit
+			binary.LittleEndian.PutUint64(reply[probeStampOffset:], stamp+uint64(credit)*ticksPerMillisecond)
+		}
+		return src, reply, true
 	}
 	from.sent++
 	return to.addr, data, true

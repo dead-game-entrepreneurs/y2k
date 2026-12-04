@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"net/netip"
+	"time"
 
 	"github.com/dead-game-entrepreneurs/y2k/internal/protocol/vc"
 )
@@ -32,6 +33,9 @@ type ProfileStore interface {
 type Endpoint struct {
 	Public netip.Addr
 	LAN    netip.Addr
+	// RTT, when set, returns the current round-trip estimate of the control
+	// connection.
+	RTT func() time.Duration
 }
 
 // Definition is selected before opening the listener. The greeting precedes

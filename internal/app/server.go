@@ -198,7 +198,8 @@ func session(ctx context.Context, conn net.Conn, cfg Config, accounts vc.Account
 			continue
 		default:
 			if titleSession == nil {
-				titleSession = cfg.Game.OpenSession(player, game.Endpoint{Public: peerIP, LAN: login.LocalIP()}, notify, services)
+				endpoint := game.Endpoint{Public: peerIP, LAN: login.LocalIP(), RTT: func() time.Duration { return tcpRTT(conn) }}
+				titleSession = cfg.Game.OpenSession(player, endpoint, notify, services)
 				defer titleSession.Close()
 			}
 			requestCtx, cancel := context.WithTimeout(ctx, accountTimeout)

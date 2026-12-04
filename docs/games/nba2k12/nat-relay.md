@@ -41,8 +41,11 @@ send their stock datagrams to the relay.
   exceeds 200 ms, and a relayed probe would cross both players' paths. In the
   first hosted test the paths were 106 ms and 221 ms, so both clients
   rejected each other. Answering locally measures only the searcher's path to
-  the relay, so the player closer to the relay should search while the other
-  hosts. Gameplay still takes the full relayed path.
+  the relay, and the relay also advances the echoed timestamp by
+  75% of the searcher's TCP round trip (`TCP_INFO`), in the title's 9.216 MHz
+  ticks. A 221 ms searcher measures about 55 ms, so either player can search.
+  A zero timestamp, which marks a punch, is left unchanged. Gameplay still
+  takes the full relayed path.
 - A pairing with no forwarded datagram for 60 seconds is removed. The server
   logs `relay pair`, `relay endpoint` and `relay pair closed` with datagram
   counts.

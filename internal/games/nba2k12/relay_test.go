@@ -173,3 +173,27 @@ func TestForcedRelayReplacesPeerAddresses(t *testing.T) {
 		t.Fatal("introduction did not pair the players on the relay")
 	}
 }
+
+func TestRelayCreditsSearcherRoundTrip(t *testing.T) {
+	relay := quietRelay("203.0.113.50")
+	host := &lobbySession{player: vc.Player{ID: 1}, peerIP: netip.MustParseAddr("198.51.100.1")}
+	guest := &lobbySession{player: vc.Player{ID: 2}, peerIP: netip.MustParseAddr("192.0.2.2"),
+		rtt: func() time.Duration { return 220 * time.Millisecond }}
+	relay.pair(host, guest)
+	now := time.Now()
+	relay.route(probe(2, 1, 9), netip.MustParseAddrPort("198.51.100.1:23658"), now)
+	guestUDP := netip.MustParseAddrPort("192.0.2.2:23658")
+
+	request := probe(1, 2, 9)
+	binary.LittleEndian.PutUint64(request[probeStampOffset:], 1_000_000)
+	_, reply, ok := relay.route(request, guestUDP, now)
+	if !ok {
+		t.Fatal("probe was not answered")
+	}
+	if got, want := binary.LittleEndian.Uint64(reply[probeStampOffset:]), uint64(1_000_000+165*ticksPerMillisecond); got != want {
+		t.Fatalf("echoed timestamp %d, want %d", got, want)
+	}
+	if _, reply, _ := relay.route(probe(1, 2, 9), guestUDP, now); binary.LittleEndian.Uint64(reply[probeStampOffset:]) != 0 {
+		t.Fatal("a zero timestamp punch gained a latency sample")
+	}
+}
