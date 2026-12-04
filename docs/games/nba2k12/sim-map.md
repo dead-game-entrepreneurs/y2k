@@ -154,7 +154,7 @@ decides the outcome.
 | --- | --- | --- |
 | PS2 against PCSX2, frame 2037 | `0x001d7954`, `0x001d7ab0` in `0x001d77b8`; `0x00114638` in `0x00114560` | Subsystems 18 and 19 (state and script timers), confirmed live |
 | Unicorn rounding experiment | Up to three draws in `0x003759d8` | Subsystem 7 (shoe squeaks) |
-| Two PS2s through the relay, relay frame 4780 | Not logged | Unknown |
+| Two PS2s through the relay, relay frame 4780 | Not logged | Unknown. A second full match between the same consoles stayed in step |
 
 Both live suspects in the PCSX2 capture decide when to draw by comparing an
 accumulated float timer with a threshold. The match between [two real

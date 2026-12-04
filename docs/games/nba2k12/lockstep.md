@@ -151,6 +151,13 @@ than game frames, such as audio, commentary or disc streaming callbacks, and
 code that branches on which player is local. Lockstep stalls happen at
 different moments on each console, and the high latency made them frequent.
 
+The tester quit that match after 25 minutes. A second ranked match between
+the same consoles, with the same relay latency, ran 52 minutes to the final
+result: 68,561 frames compared, no mismatch. The divergence is intermittent
+and needs some event during play, not just latency or particular hardware. In
+the first match the player on console 6 was the active one. In the second it
+was the player on console 5.
+
 The input delay (`ee08`) was not captured, so the simulated frame behind the
 first differing marker is not known. Frame labels in this relay capture have
 not been checked against the game's `ee00`. The timing byte that the game
