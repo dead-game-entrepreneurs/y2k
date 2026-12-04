@@ -25,6 +25,14 @@ type ProfileStore interface {
 	SaveProfile(context.Context, uint64, []byte) error
 }
 
+// Endpoint holds a player's addresses. Public is the TCP peer address. LAN
+// is the interface address the client reported at login; it is useful only
+// between players behind the same NAT.
+type Endpoint struct {
+	Public netip.Addr
+	LAN    netip.Addr
+}
+
 // Definition is selected before opening the listener. The greeting precedes
 // the first frame, so a listener starts with the selected title's greeting key.
 type Definition struct {
@@ -35,5 +43,5 @@ type Definition struct {
 	Port         uint16
 	DefaultELF   string
 	LoadMaterial func(string) (Material, error)
-	OpenSession  func(vc.Player, netip.Addr, func(vc.Frame), Services) Session
+	OpenSession  func(vc.Player, Endpoint, func(vc.Frame), Services) Session
 }

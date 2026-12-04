@@ -33,6 +33,7 @@ type lobbySession struct {
 	lobby         *lobbyService
 	player        vc.Player
 	peerIP        netip.Addr
+	lanIP         netip.Addr
 	notify        func(vc.Frame)
 	info          [memberInfoSize]byte
 	matchID       uint64
@@ -54,6 +55,17 @@ func (s *lobbySession) Close() {
 	}
 	s.lobby.mu.Unlock()
 	s.closeSocial()
+}
+
+// addressOf returns the IPv4 this player should use to reach peer. Players
+// behind one NAT share a public address, so they get each other's LAN address
+// instead of relying on hairpin NAT.
+func (s *lobbySession) addressOf(peer *lobbySession) [4]byte {
+	if peer.peerIP == s.peerIP && peer.lanIP.Is4() && peer.lanIP.IsPrivate() &&
+		s.lanIP.Is4() && s.lanIP.IsPrivate() {
+		return peer.lanIP.As4()
+	}
+	return peer.peerIP.As4()
 }
 
 func (s *lobbySession) leaveLobby() {

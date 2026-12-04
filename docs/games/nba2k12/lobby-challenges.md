@@ -75,8 +75,18 @@ its NAT mapping toward the joining client.
 `0x001ef168` sends an empty `0x1e` after freeing the list buffer that `0x9e`
 would fill, so the server sends no reply.
 
-## Limits
+## Players behind one NAT
 
-The server sees only public IPv4 addresses. Two players behind the same NAT
-receive each other's shared public address and need a router that supports
-hairpin NAT.
+The `0x01` and `0x02` login requests end with two `u32` words. The first is
+the console's interface IPv4 from `0x00509380`, packed as
+`a<<24 | b<<16 | c<<8 | d`. When two players share a public IPv4 and both
+reported private addresses, the server gives each the other's LAN address in
+`0xb6`, in `0x06` host notices and in Quick Match `0xb3` rows. Otherwise it
+uses the public address. The server log shows the reported address as `lan`
+on each `account result`.
+
+Two copies of the game on one PC report the same address and both need UDP
+`23658`, so use separate PCs or consoles.
+
+Undelivered challenge messages log `challenge not delivered` with the kind,
+target and reason.

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
-	"net/netip"
 	"testing"
 
 	"github.com/dead-game-entrepreneurs/y2k/internal/game"
@@ -15,7 +14,7 @@ import (
 func TestStartupAndVIPReplies(t *testing.T) {
 	player := vc.Player{ID: 1, Name: "TestPlayer"}
 	profiles := &storage.MemoryProfiles{}
-	session := Definition().OpenSession(player, netip.Addr{}, nil, game.Services{Profiles: profiles})
+	session := Definition().OpenSession(player, game.Endpoint{}, nil, game.Services{Profiles: profiles})
 	defer session.Close()
 	list := replies(vc.Frame{Opcode: 0x22, Payload: []byte{7, 0, 0, 0}})
 	if len(list) != 1 || !bytes.Equal(list[0], []byte{7, 0, 0, 0, 0, 0, 0, 0}) {

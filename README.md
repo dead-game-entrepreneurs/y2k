@@ -60,6 +60,9 @@ captured desync and a known float-sensitive RNG path. The
 [RNG logger patch](patches/nba2k12/README.md#rng-logger-debug) finds the first
 differing draw between two runs.
 
+Players behind the same router are given each other's LAN address, so they
+don't need hairpin NAT.
+
 Real consoles are a project target; physical-console testing remains open.
 Sign-in, lobbies and Quick Match need no PNACH or modified disc. Hosting a
 private match from a Friends invite on PCSX2 Sockets currently needs the

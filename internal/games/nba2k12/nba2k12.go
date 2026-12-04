@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
-	"net/netip"
 	"os"
 	"time"
 	"unicode/utf16"
@@ -34,8 +33,8 @@ func Definition() game.Definition {
 		Key: "nba2k12", Hostname: "nba2k9.games.2ksports.com",
 		TitleID: titleID, Version: 0x20040615, Port: 3659,
 		DefaultELF: "disc/nba2k12/SLUS_219.50", LoadMaterial: loadMaterial,
-		OpenSession: func(player vc.Player, peerIP netip.Addr, notify func(vc.Frame), services game.Services) game.Session {
-			return &lobbySession{lobby: &lobby, player: player, peerIP: peerIP, notify: notify, services: services}
+		OpenSession: func(player vc.Player, endpoint game.Endpoint, notify func(vc.Frame), services game.Services) game.Session {
+			return &lobbySession{lobby: &lobby, player: player, peerIP: endpoint.Public, lanIP: endpoint.LAN, notify: notify, services: services}
 		},
 	}
 }

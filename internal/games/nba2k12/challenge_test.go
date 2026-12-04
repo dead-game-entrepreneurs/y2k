@@ -167,3 +167,30 @@ func TestChallengeDeclineAndCancel(t *testing.T) {
 		t.Fatalf("offer to a player outside the lobby replied %x", got)
 	}
 }
+
+func TestSameNATPlayersGetLANAddresses(t *testing.T) {
+	alice, bob := newChallengeLobby(t)
+	ctx := context.Background()
+	shared := netip.MustParseAddr("198.51.100.1")
+	alice.lanIP, bob.peerIP, bob.lanIP = netip.MustParseAddr("192.168.1.10"), shared, netip.MustParseAddr("192.168.1.20")
+
+	got := alice.Replies(ctx, vc.Frame{Opcode: 0x36, Payload: binary.LittleEndian.AppendUint64(nil, 2)})
+	if len(got) != 1 || !bytes.Equal(got[0][12:16], []byte{192, 168, 1, 20}) {
+		t.Fatalf("0xb6 = %x, want Bob's LAN address", got)
+	}
+	probe := binary.LittleEndian.AppendUint64(binary.LittleEndian.AppendUint32(nil, 1), 0xbbbb0002)
+	alice.Replies(ctx, vc.Frame{Opcode: 0x06, Payload: probe})
+	if frames := bob.take(); len(frames) != 1 || !bytes.Equal(frames[0].Payload[8:], []byte{192, 168, 1, 10}) {
+		t.Fatalf("probe notice = %+v, want Alice's LAN address", frames)
+	}
+
+	// A public LAN report or a different public address keeps the public IPv4.
+	bob.lanIP = netip.MustParseAddr("203.0.113.9")
+	if got := alice.Replies(ctx, vc.Frame{Opcode: 0x36, Payload: binary.LittleEndian.AppendUint64(nil, 2)}); !bytes.Equal(got[0][12:16], []byte{198, 51, 100, 1}) {
+		t.Fatalf("0xb6 with a public LAN report = %x", got)
+	}
+	bob.lanIP, bob.peerIP = netip.MustParseAddr("192.168.1.20"), netip.MustParseAddr("203.0.113.2")
+	if got := alice.Replies(ctx, vc.Frame{Opcode: 0x36, Payload: binary.LittleEndian.AppendUint64(nil, 2)}); !bytes.Equal(got[0][12:16], []byte{203, 0, 113, 2}) {
+		t.Fatalf("0xb6 across NATs = %x", got)
+	}
+}

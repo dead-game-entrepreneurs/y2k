@@ -3,6 +3,7 @@ package nba2k12
 import (
 	"context"
 	"encoding/binary"
+	"log/slog"
 
 	"github.com/dead-game-entrepreneurs/y2k/internal/protocol/vc"
 )
@@ -58,7 +59,7 @@ func (s *lobbySession) peerRecord(payload []byte) [][]byte {
 	}
 	body := binary.LittleEndian.AppendUint32(nil, 0)
 	body = binary.LittleEndian.AppendUint64(body, peer.probeID)
-	ip := peer.peerIP.As4()
+	ip := s.addressOf(peer)
 	body = append(body, ip[:]...)
 	return [][]byte{append(body, make([]byte, peerRecordSize-12)...)}
 }
@@ -111,8 +112,15 @@ func (s *lobbySession) challenge(ctx context.Context, payload []byte) [][]byte {
 	}
 
 	// Leaving the lobby cancels toward a cleared target, so drop quietly.
-	if target == 0 || target == s.player.ID || !s.contactAllowed(ctx, target, false) {
+	dropped := func(reason string) [][]byte {
+		slog.InfoContext(ctx, "challenge not delivered", "player", s.player.ID, "kind", kind, "target", target, "reason", reason)
 		return [][]byte{}
+	}
+	if target == 0 || target == s.player.ID {
+		return dropped("no target")
+	}
+	if !s.contactAllowed(ctx, target, false) {
+		return dropped("blocked")
 	}
 	lobby := s.lobby
 	lobby.socialMu.Lock()
@@ -121,7 +129,7 @@ func (s *lobbySession) challenge(ctx context.Context, payload []byte) [][]byte {
 	defer lobby.mu.Unlock()
 	peer := lobby.members[target]
 	if lobby.members[s.player.ID] != s || peer == nil {
-		return [][]byte{}
+		return dropped("not both in lobby")
 	}
 	sent := socialOffer{from: s, to: peer, challenge: true}
 	received := socialOffer{from: peer, to: s, challenge: true}
@@ -129,11 +137,11 @@ func (s *lobbySession) challenge(ctx context.Context, payload []byte) [][]byte {
 	case challengeOffer:
 		lobby.takeOffer(sent)
 		if !lobby.addOffer(sent, 0) {
-			return [][]byte{}
+			return dropped("duplicate offer")
 		}
 	case challengeAccept:
 		if _, ok := lobby.takeOffer(received); !ok {
-			return [][]byte{}
+			return dropped("no offer from target")
 		}
 		s.introduceRanked(peer)
 		// Let the challenger's armed responder punch toward the accepting
@@ -143,11 +151,11 @@ func (s *lobbySession) challenge(ctx context.Context, payload []byte) [][]byte {
 		}
 	case challengeDecline:
 		if _, ok := lobby.takeOffer(received); !ok {
-			return [][]byte{}
+			return dropped("no offer from target")
 		}
 	case challengeCancel:
 		if _, ok := lobby.takeOffer(sent); !ok {
-			return [][]byte{}
+			return dropped("no offer to target")
 		}
 	}
 	peer.notify(vc.Frame{Opcode: 0xe5, Payload: encodeSocialDelivery(s.player, 0, kind, data)})

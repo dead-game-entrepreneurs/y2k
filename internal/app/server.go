@@ -175,7 +175,7 @@ func session(ctx context.Context, conn net.Conn, cfg Config, accounts vc.Account
 			opcode, bodies = reply, [][]byte{body}
 			if reply == 0x81 || reply == 0x82 {
 				_, accepted := login.Player()
-				log.Info("account result", "accepted", accepted)
+				log.Info("account result", "accepted", accepted, "lan", login.LocalIP())
 			}
 		case !authenticated:
 			return errors.New("request before login")
@@ -187,7 +187,7 @@ func session(ctx context.Context, conn net.Conn, cfg Config, accounts vc.Account
 			continue
 		default:
 			if titleSession == nil {
-				titleSession = cfg.Game.OpenSession(player, peerIP, notify, services)
+				titleSession = cfg.Game.OpenSession(player, game.Endpoint{Public: peerIP, LAN: login.LocalIP()}, notify, services)
 				defer titleSession.Close()
 			}
 			requestCtx, cancel := context.WithTimeout(ctx, accountTimeout)

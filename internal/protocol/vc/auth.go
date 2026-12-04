@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net/netip"
 )
 
 const (
@@ -67,6 +68,7 @@ type Login struct {
 	expectedProof [md5.Size]byte
 	awaitingProof bool
 	accepted      bool
+	localIP       netip.Addr
 }
 
 func NewLogin(accounts AccountStore, salt [8]byte, version uint32) *Login {
@@ -75,6 +77,13 @@ func NewLogin(accounts AccountStore, salt [8]byte, version uint32) *Login {
 
 func (l *Login) Player() (Player, bool) {
 	return l.account.Player, l.accepted
+}
+
+// LocalIP returns the interface IPv4 the client reported in its login request.
+// 0x00509380 stores it as a<<24|b<<16|c<<8|d and the 0x01 and 0x02 builders
+// write it as the second-to-last u32 of the request.
+func (l *Login) LocalIP() netip.Addr {
+	return l.localIP
 }
 
 func (l *Login) Handle(ctx context.Context, opcode byte, payload []byte) (byte, []byte, error) {
@@ -98,6 +107,8 @@ func (l *Login) Handle(ctx context.Context, opcode byte, payload []byte) (byte, 
 	if len(payload) < 4+tail+1 || binary.LittleEndian.Uint32(payload) != l.version {
 		return 0, nil, errors.New("unexpected client protocol version or length")
 	}
+	local := binary.LittleEndian.Uint32(payload[len(payload)-8:])
+	l.localIP = netip.AddrFrom4([4]byte{byte(local >> 24), byte(local >> 16), byte(local >> 8), byte(local)})
 	name, remainder, terminated := bytes.Cut(payload[4:len(payload)-tail], []byte{0})
 	if !terminated || !validCredential(string(name)) {
 		return reject(opcode, "Use 1-15 printable characters with no spaces for the account name.")

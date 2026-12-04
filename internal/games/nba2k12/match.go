@@ -159,7 +159,7 @@ func (s *lobbySession) searchMatches(payload []byte) [][]byte {
 	binary.LittleEndian.PutUint32(body[4:], matchSearchComplete|uint32(len(ids)))
 	for _, id := range ids {
 		match := s.lobby.matches[id]
-		body = appendMatchEndpoint(body, id, match)
+		body = s.appendMatchEndpoint(body, id, match)
 		body = binary.LittleEndian.AppendUint64(body, match.games)
 		body = binary.LittleEndian.AppendUint64(body, match.rating)
 		body = binary.LittleEndian.AppendUint64(body, match.maxGames)
@@ -168,9 +168,9 @@ func (s *lobbySession) searchMatches(payload []byte) [][]byte {
 	return [][]byte{body}
 }
 
-func appendMatchEndpoint(body []byte, id uint64, match matchAdvertisement) []byte {
+func (s *lobbySession) appendMatchEndpoint(body []byte, id uint64, match matchAdvertisement) []byte {
 	body = binary.LittleEndian.AppendUint64(body, id)
-	ip := match.host.peerIP.As4()
+	ip := s.addressOf(match.host)
 	return append(append(body, ip[:]...), make([]byte, 12)...)
 }
 
@@ -199,7 +199,7 @@ func (s *lobbySession) searchPrivateMatch(body []byte, fields []matchAttribute, 
 		return [][]byte{body}
 	}
 	binary.LittleEndian.PutUint32(body[4:], matchSearchComplete|1)
-	body = appendMatchEndpoint(body, id, match)
+	body = s.appendMatchEndpoint(body, id, match)
 	body = binary.LittleEndian.AppendUint64(body, match.games)
 	body = binary.LittleEndian.AppendUint64(body, match.rating)
 	body = binary.LittleEndian.AppendUint64(body, match.version)
@@ -215,7 +215,7 @@ func (s *lobbySession) searchPrivateMatch(body []byte, fields []matchAttribute, 
 // The host checks its own advertisement ID and sends a UDP probe to the guest.
 func (s *lobbySession) notifyMatchHost(host *lobbySession, id uint64) {
 	notice := binary.LittleEndian.AppendUint64(nil, id)
-	ip := s.peerIP.As4()
+	ip := host.addressOf(s)
 	host.notify(vc.Frame{Opcode: 0x06, Payload: append(notice, ip[:]...)})
 }
 
