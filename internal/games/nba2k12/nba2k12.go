@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"log/slog"
+	"net/netip"
 	"os"
 	"time"
 	"unicode/utf16"
@@ -35,6 +37,15 @@ func Definition() game.Definition {
 		DefaultELF: "disc/nba2k12/SLUS_219.50", LoadMaterial: loadMaterial,
 		OpenSession: func(player vc.Player, endpoint game.Endpoint, notify func(vc.Frame), services game.Services) game.Session {
 			return &lobbySession{lobby: &lobby, player: player, peerIP: endpoint.Public, lanIP: endpoint.LAN, notify: notify, services: services}
+		},
+		OpenRelay: func(bind, public netip.Addr, log *slog.Logger) (func(context.Context) error, error) {
+			relay := newGameRelay(public, log)
+			serve, err := relay.open(netip.AddrPortFrom(bind, relayPort))
+			if err != nil {
+				return nil, err
+			}
+			lobby.relay = relay
+			return serve, nil
 		},
 	}
 }

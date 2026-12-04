@@ -41,6 +41,17 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 		services = game.Services{Profiles: db, Social: db, Rankings: db, Mailbox: db, Feedback: db}
 		log.Info("PostgreSQL account store ready", "game", cfg.Game.Key)
 	}
+	if cfg.RelayIP.IsValid() {
+		serveRelay, err := cfg.Game.OpenRelay(cfg.Listen.Addr(), cfg.RelayIP, log)
+		if err != nil {
+			return fmt.Errorf("open relay: %w", err)
+		}
+		go func() {
+			if err := serveRelay(ctx); err != nil {
+				log.Error("relay stopped", "err", err)
+			}
+		}()
+	}
 	listener, err := net.Listen("tcp4", cfg.Listen.String())
 	if err != nil {
 		return err

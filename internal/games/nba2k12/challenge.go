@@ -144,6 +144,9 @@ func (s *lobbySession) challenge(ctx context.Context, payload []byte) [][]byte {
 			return dropped("no offer from target")
 		}
 		s.introduceRanked(peer)
+		if lobby.relay != nil {
+			lobby.relay.pair(s, peer)
+		}
 		// Let the challenger's armed responder punch toward the accepting
 		// player, as the 0x06 host notice does for Quick Match.
 		if peer.probeID != 0 {

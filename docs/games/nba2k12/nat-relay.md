@@ -15,6 +15,35 @@ Quick Match has two transports. TCP `3659` publishes and searches for games and 
 
 An offline harness ran the retail callbacks and verified the 29-byte nonce echo, wrong-ID rejection, source IPv4 matching, and learned source port. It also ran the real `0xb3` parser and `0x001a4720` selection with two rows and controlled RTT summaries. The client picked the first eligible row at 170 ms even with a later 30 ms row, and picked the second row when the first had no reply or exceeded 200 ms. This validates the parser and selection behavior under those inputs. A stock-client blocked-direct relay trial remains pending.
 
+## Forced relay (implemented)
+
+`Y2K_RELAY=forced` enables the [relay adapter](../../../internal/games/nba2k12/relay.go).
+It listens on UDP `23658` at the bind address and needs that port open. The
+server gives every client the relay's IPv4 (`Y2K_RELAY_IP`, default the bind
+address) wherever it would give a peer address: Quick Match `0xb3` rows, `0x06`
+host notices, private match rows and lobby `0xb6` records. Both clients then
+send their stock datagrams to the relay.
+
+- Each introduction pairs the two players: a Quick Match `0x06`, a private
+  match search, a lobby probe or an accepted challenge. A new introduction
+  replaces any earlier pairing for either player.
+- `0x00190170` reads a `u64` sender player ID after the kind byte for every kind
+  except gameplay input (kind 4). The relay accepts a source address for a
+  player only when that ID belongs to a current pairing and the source IPv4
+  equals the player's authenticated TCP address. Header-only acknowledgements
+  (bit 31) and kind 4 follow the learned addresses.
+- Datagrams are forwarded unchanged from the relay's port `23658`, which the
+  clients expect as the peer port. Advertisement IDs, sender IDs and gameplay
+  payloads pass through.
+- A pairing with no forwarded datagram for 60 seconds is removed. The server
+  logs `relay pair`, `relay endpoint` and `relay pair closed` with datagram
+  counts.
+
+The relay supports one pairing per player at a time, so a searcher probing
+several Quick Match candidates through it reaches only the last one
+introduced. It does not yet issue its own nonce challenge before trusting a
+source, and it has no rate limits. In-game testing is pending.
+
 ## First relay slice
 
 Use an opt-in forced relay in a test instance, then add adaptive mode after a full match passes. A reachable relay IPv4 must accept UDP `23658`. The checked control messages supply IPv4 only, and the first selected-game datagram uses the fixed destination port. Reuse the service boundary, authenticated pair leases, bounded buffers and rates, forwarding metrics, and disconnect drain from Quetzal and AngelWare. Adapt endpoint proof and port allocation to the retail protocol. See Quetzal’s `docs/architecture.md` connectivity section and AngelWare’s `internal/connectivity/stun/adaptive.go`.

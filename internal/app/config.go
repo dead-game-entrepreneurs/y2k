@@ -20,6 +20,9 @@ type Config struct {
 	Material    game.Material
 	DatabaseURL string
 	Accounts    []vc.Account
+	// RelayIP is the public IPv4 of the forced gameplay relay, or invalid
+	// when the relay is off.
+	RelayIP netip.Addr
 }
 
 func LoadConfig(args []string, usage io.Writer, games ...game.Definition) (Config, error) {
@@ -31,6 +34,8 @@ func LoadConfig(args []string, usage io.Writer, games ...game.Definition) (Confi
 	elf := flags.String("elf", env("Y2K_ELF", ""), "path to the extracted retail executable")
 	name := flags.String("account", env("Y2K_TEST_ACCOUNT", "2KTest"), "name of the local test profile")
 	peerName := flags.String("peer-account", os.Getenv("Y2K_PEER_ACCOUNT"), "optional second local test profile")
+	relayMode := flags.String("relay", env("Y2K_RELAY", "off"), "gameplay relay: off or forced")
+	relayText := flags.String("relay-ip", env("Y2K_RELAY_IP", ""), "public IPv4 clients reach the relay on (defaults to the bind address)")
 	databaseURL := os.Getenv("Y2K_DATABASE_URL")
 	if err := flags.Parse(args); err != nil {
 		return Config{}, err
@@ -51,6 +56,25 @@ func LoadConfig(args []string, usage io.Writer, games ...game.Definition) (Confi
 	addr, err := netip.ParseAddr(*bind)
 	if err != nil || !addr.Is4() {
 		return Config{}, fmt.Errorf("bind address %q must be IPv4", *bind)
+	}
+	var relayIP netip.Addr
+	switch *relayMode {
+	case "off", "":
+	case "forced":
+		if selected.OpenRelay == nil {
+			return Config{}, fmt.Errorf("game %q has no relay", selected.Key)
+		}
+		relayIP = addr
+		if *relayText != "" {
+			if relayIP, err = netip.ParseAddr(*relayText); err != nil {
+				return Config{}, fmt.Errorf("relay address %q: %w", *relayText, err)
+			}
+		}
+		if !relayIP.Is4() || relayIP.IsUnspecified() || relayIP.IsLoopback() {
+			return Config{}, errors.New("set Y2K_RELAY_IP to the relay's reachable IPv4 address")
+		}
+	default:
+		return Config{}, fmt.Errorf("relay mode %q must be off or forced", *relayMode)
 	}
 	port := selected.Port
 	if *portText != "" {
@@ -95,7 +119,7 @@ func LoadConfig(args []string, usage io.Writer, games ...game.Definition) (Confi
 	}
 	return Config{
 		Listen: netip.AddrPortFrom(addr, port), Game: selected, Material: material,
-		DatabaseURL: databaseURL, Accounts: accounts,
+		DatabaseURL: databaseURL, Accounts: accounts, RelayIP: relayIP,
 	}, nil
 }
 

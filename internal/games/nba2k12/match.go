@@ -240,6 +240,9 @@ func (s *lobbySession) searchPrivateMatch(body []byte, fields []matchAttribute, 
 
 // The host checks its own advertisement ID and sends a UDP probe to the guest.
 func (s *lobbySession) notifyMatchHost(host *lobbySession, id uint64) {
+	if s.lobby.relay != nil {
+		s.lobby.relay.pair(s, host)
+	}
 	notice := binary.LittleEndian.AppendUint64(nil, id)
 	ip := host.addressOf(s)
 	host.notify(vc.Frame{Opcode: 0x06, Payload: append(notice, ip[:]...)})

@@ -3,6 +3,7 @@ package game
 
 import (
 	"context"
+	"log/slog"
 	"net/netip"
 
 	"github.com/dead-game-entrepreneurs/y2k/internal/protocol/vc"
@@ -44,4 +45,8 @@ type Definition struct {
 	DefaultELF   string
 	LoadMaterial func(string) (Material, error)
 	OpenSession  func(vc.Player, Endpoint, func(vc.Frame), Services) Session
+	// OpenRelay, when set, binds the title's forced gameplay relay on bind and
+	// hands clients public as every peer address. The returned function serves
+	// until its context ends. It is called before sessions start.
+	OpenRelay func(bind, public netip.Addr, log *slog.Logger) (func(context.Context) error, error)
 }

@@ -47,12 +47,14 @@ client's own decoders and callbacks against the server's replies.
 | Postgame reporting, ranked records, 2K Rating and Top Five | 🧪 implemented; retail callbacks tested, a full ranked game pending |
 | Voice request signaling | 🧪 offer and answer tested; peer audio unverified |
 | Full-length matches | ⚠️ matches desync after a few minutes; see below |
-| Relay for players behind strict NAT | 🧪 designed in the [NAT relay notes](docs/games/nba2k12/nat-relay.md); not implemented |
+| Forced gameplay relay for players behind strict NAT | 🧪 implemented (`Y2K_RELAY=forced`); in-game test pending |
 | News, roster and skin downloads, leagues | Not implemented |
 
-Gameplay never passes through the server. After the server introduces the
-players, both consoles run the match in deterministic lockstep over UDP
-**23658**, exchanging only controller input. Under PCSX2 the two simulations
+By default, gameplay never passes through the server. After the server
+introduces the players, both consoles run the match in deterministic lockstep
+over UDP **23658**, exchanging only controller input. With
+`Y2K_RELAY=forced`, the server gives every client its own address instead and
+forwards that traffic, for players whose routers block direct UDP. Under PCSX2 the two simulations
 currently drift apart a few minutes in, and the game ends the match with a
 desync. The game has no rollback or state transfer. The
 [lockstep notes](docs/games/nba2k12/lockstep.md) describe the sync check, a
@@ -76,6 +78,7 @@ Friends invite patch on the inviting PC.
       ├── DNAS ─────────────────────▶ separately configured DNAS service
       ├── account / lobby / social ─▶ Y2K (Go, TCP 3659) ──▶ PostgreSQL
       └── gameplay ─────────────────▶ peer directly, UDP 23658 lockstep
+                                       (or through Y2K's forced relay)
 ```
 
 DNS and DNAS are configured separately. The game runs DNAS before it looks up
@@ -130,7 +133,7 @@ Allow or forward these ports:
 | Port | Purpose |
 | --- | --- |
 | TCP 3659 | Accounts, lobbies, matchmaking, friends and statistics |
-| UDP 23658 | Peer-to-peer gameplay; forward to each player's console, not the server |
+| UDP 23658 | Peer-to-peer gameplay. Without the relay, forward it to each player's console. With `Y2K_RELAY=forced`, open it on the server |
 
 ### Settings
 
@@ -145,6 +148,8 @@ Allow or forward these ports:
 | `Y2K_DATABASE_URL` | set by Compose | PostgreSQL URI for a standalone binary; use `PGPASSWORD` for the password |
 | `Y2K_TEST_ACCOUNT`, `Y2K_TEST_PASSWORD` | `2KTest`, empty | Optional seeded profile with ID 1 |
 | `Y2K_PEER_ACCOUNT`, `Y2K_PEER_PASSWORD` | empty | Optional second seeded profile with ID 2 |
+| `Y2K_RELAY` | `off` | `forced` sends all match traffic through the server's UDP 23658 relay |
+| `Y2K_RELAY_IP` | `Y2K_BIND` | Public IPv4 clients reach the relay on; required when binding `0.0.0.0` |
 | `Y2K_UID`, `Y2K_GID` | `1000` | Compose process UID and GID |
 
 A standalone binary without `Y2K_DATABASE_URL` keeps nothing on disk and
@@ -187,7 +192,7 @@ scripts/go build ./cmd/y2k
 | `internal/app` | Configuration, TCP listener and session registry |
 | `internal/game` | Game adapter contract |
 | `internal/protocol/vc` | Visual Concepts framing, legacy crypto and login |
-| `internal/games/nba2k12` | NBA 2K12 lobbies, matchmaking, V.I.P., friends, messages, rankings and feedback |
+| `internal/games/nba2k12` | NBA 2K12 lobbies, matchmaking, challenges, gameplay relay, V.I.P., friends, messages, rankings and feedback |
 | `internal/storage` | PostgreSQL accounts, profiles, rankings, friends and embedded migrations |
 | `configs/` | Example DNS rules |
 | `patches/` | Optional PCSX2 patches and their guide |

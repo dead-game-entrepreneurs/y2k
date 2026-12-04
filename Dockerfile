@@ -10,5 +10,5 @@ FROM scratch
 COPY --from=build /out/y2k /y2k
 COPY third_party/licenses/ /licenses/
 USER 1000:1000
-EXPOSE 3659/tcp
+EXPOSE 3659/tcp 23658/udp
 ENTRYPOINT ["/y2k"]

@@ -27,6 +27,8 @@ type lobbyService struct {
 	members     map[uint64]*lobbySession
 	matches     map[uint64]matchAdvertisement
 	nextMatchID uint64
+	// relay is set before sessions start when forced relay is enabled.
+	relay *gameRelay
 }
 
 type lobbySession struct {
@@ -58,10 +60,14 @@ func (s *lobbySession) Close() {
 	s.closeSocial()
 }
 
-// addressOf returns the IPv4 this player should use to reach peer. Players
+// addressOf returns the IPv4 this player should use to reach peer. With the
+// forced relay it is always the relay. Otherwise players
 // behind one NAT share a public address, so they get each other's LAN address
 // instead of relying on hairpin NAT.
 func (s *lobbySession) addressOf(peer *lobbySession) [4]byte {
+	if s.lobby.relay != nil {
+		return s.lobby.relay.public
+	}
 	if peer.peerIP == s.peerIP && peer.lanIP.Is4() && peer.lanIP.IsPrivate() &&
 		s.lanIP.Is4() && s.lanIP.IsPrivate() {
 		return peer.lanIP.As4()

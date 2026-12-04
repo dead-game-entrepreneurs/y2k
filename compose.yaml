@@ -32,6 +32,8 @@ services:
       Y2K_BIND: ${Y2K_BIND:-127.0.0.1}
       Y2K_PORT: ${Y2K_PORT:-}
       Y2K_ELF: ${Y2K_ELF:-}
+      Y2K_RELAY: ${Y2K_RELAY:-off}
+      Y2K_RELAY_IP: ${Y2K_RELAY_IP:-}
       Y2K_DATABASE_URL: postgres://y2k@127.0.0.1:${Y2K_PG_PORT:-55434}/y2k?sslmode=disable
       PGPASSWORD: ${Y2K_POSTGRES_PASSWORD:?set Y2K_POSTGRES_PASSWORD in .env}
       Y2K_TEST_ACCOUNT: ${Y2K_TEST_ACCOUNT:-2KTest}
