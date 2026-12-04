@@ -202,6 +202,13 @@ searched again. The server accepts only the first introduction of a pair for
 30 seconds and answers the reverse request with readiness 0, so the second
 player stays host.
 
+The version attribute (tag 3) comes from `0x00195c08`. Bits 0–15 hold `0x27`
+and bits 16–30 hold the truncated measured refresh rate, with `0x8000000` set
+by `0x001a7118`. A hosted test logged 60 Hz (`0x3c0027`) from a PS2 and 59 Hz
+(`0x3b0027`) from PCSX2. Quick Match accepts a one-hertz difference and keeps
+the other bits exact. Lobby challenges still compare the word exactly in the
+client (`0x00199540`, decline reason 9).
+
 ## UDP and peer path
 
 `0x00194f68` creates one datagram worker bound to local UDP `23658`.

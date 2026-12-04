@@ -91,3 +91,21 @@ func TestSimultaneousQuickMatchKeepsOneHost(t *testing.T) {
 		t.Fatal("a later search after the window was refused")
 	}
 }
+
+func TestCompatibleVersionAllowsOneHertz(t *testing.T) {
+	for _, tc := range []struct {
+		a, b uint64
+		want bool
+	}{
+		{0x3b0027, 0x3c0027, true}, // PCSX2 59 Hz and console 60 Hz
+		{0x3c0027, 0x3c0027, true},
+		{0x3a0027, 0x3c0027, false},  // 58 Hz
+		{0x320027, 0x3c0027, false},  // PAL 50 Hz
+		{0x3b0028, 0x3c0027, false},  // different build value
+		{0x83b0027, 0x3c0027, false}, // flag from 0x001a7118
+	} {
+		if got := compatibleVersion(tc.a, tc.b); got != tc.want || compatibleVersion(tc.b, tc.a) != tc.want {
+			t.Errorf("compatibleVersion(%#x, %#x) = %t, want %t", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
