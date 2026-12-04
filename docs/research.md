@@ -27,6 +27,17 @@ installation. Ghidra settings, projects and exports stay under `work/` and
 `ghidra/`, which Git ignores. `ghidra/scripts/Research.java` accepts
 `code:`, `asm:` and `refs:` selectors.
 
+## Simulation map
+
+```sh
+tools/ghidra.sh map work/nba2k12/worldmap.tsv
+tools/ghidra.sh callers work/nba2k12/callers.txt 0x00114560
+```
+
+`map` lists every function the gameplay world update reaches, with float and
+RNG counts. `callers` walks up from a function to the pointer-dispatched
+roots that reach it. See the [simulation map](games/nba2k12/sim-map.md).
+
 ## Gameplay RNG logger
 
 `tools/nba2k12_rnglog.py` generates the RNG logger PNACH and reads its log

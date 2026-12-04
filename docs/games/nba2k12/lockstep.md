@@ -120,6 +120,10 @@ draw to another frame. PCSX2's EE FPU does not reproduce PS2 addition and
 subtraction exactly, so these timers are the likely divergence. What the two
 systems animate has not been identified.
 
+The [simulation map](sim-map.md) places both functions in the gameplay world
+update (`0x003a42b8`) and lists every function there that draws from the
+gameplay RNG.
+
 ## Known RNG hazard
 
 `0x00375cf0` updates shoe squeaks during live play. For each player it

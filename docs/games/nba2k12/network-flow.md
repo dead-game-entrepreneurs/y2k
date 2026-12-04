@@ -321,6 +321,7 @@ constants, and data flow rather than inferred C types alone.
 
 ## Protocol notes and verification
 
+- [Simulation map](sim-map.md) traces one in-game frame to the gameplay world update and ranks its subsystems, float decisions and RNG draws.
 - [Gameplay lockstep](lockstep.md) covers the input record, kind 4 datagrams, input delay, and desync detection.
 - [NAT and relay](nat-relay.md) covers stock endpoint proof, a forced-relay test, and candidate ordering for adaptive mode.
 - [Stats and rankings](stats-rankings.md) covers match reports, player record writes, ranking reads, and the PostgreSQL design.
