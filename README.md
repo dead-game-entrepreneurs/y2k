@@ -42,7 +42,8 @@ client's own decoders and callbacks against the server's replies.
 | Private matches from a Friends invite | ✅ with the [Friends invite patch](patches/nba2k12/README.md) on the inviting PC |
 | Friends: add by name, accept, block, presence | ✅ two-client tests; retail decoders accept the replies |
 | Friend Messages to signed-out friends | ✅ two-client tests across server restarts |
-| Public lobby, roster and chat | 🧪 implemented; observed with one member only |
+| Public lobby, roster and chat | ✅ two players chatted in the hosted lobby |
+| [Lobby challenges](docs/games/nba2k12/lobby-challenges.md) | 🧪 implemented from the retail code; two-client test pending |
 | Postgame reporting, ranked records, 2K Rating and Top Five | 🧪 implemented; retail callbacks tested, a full ranked game pending |
 | Voice request signaling | 🧪 offer and answer tested; peer audio unverified |
 | Full-length matches | ⚠️ matches desync after a few minutes; see below |

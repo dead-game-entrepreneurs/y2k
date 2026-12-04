@@ -36,6 +36,7 @@ type lobbySession struct {
 	notify        func(vc.Frame)
 	info          [memberInfoSize]byte
 	matchID       uint64
+	probeID       uint64
 	introductions map[*lobbySession]time.Time
 	registration  rankedRegistration
 	ranked        *registeredMatch
@@ -90,6 +91,13 @@ func (s *lobbySession) Replies(ctx context.Context, frame vc.Frame) [][]byte {
 		return [][]byte{} // unpublish has no reply
 	case 0x33:
 		return s.searchMatches(payload)
+	case 0x35:
+		return s.registerProbe(payload)
+	case 0x36:
+		return s.peerRecord(payload)
+	case 0x1e:
+		// 0x001ef168 frees the list buffer before sending, so 0x9e is ignored.
+		return [][]byte{}
 	case 0x0f, 0x1c, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55:
 		return s.rankReplies(ctx, frame)
 	case 0x4a:
@@ -140,7 +148,10 @@ func (s *lobbySession) Replies(ctx context.Context, frame vc.Frame) [][]byte {
 		}
 		return [][]byte{s.memberList(binary.LittleEndian.Uint32(payload))}
 	case 0x65:
-		if len(payload) >= 4 && binary.LittleEndian.Uint16(payload[2:]) == 0 {
+		if len(payload) >= 8 && binary.LittleEndian.Uint16(payload[2:]) == 0 {
+			if kind := binary.LittleEndian.Uint32(payload[4:]); kind >= challengeOffer && kind <= challengeCancel {
+				return s.challenge(ctx, payload)
+			}
 			return s.voiceInvitation(ctx, payload)
 		}
 		return s.lobbyChat(payload)

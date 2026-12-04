@@ -60,6 +60,19 @@ title, and payload size.
 3. Sign in again and check the V.I.P. profile. A saved upload should come back
    in the `0x4c → 0xcc` download.
 
+## Lobby challenge
+
+1. Join **Public Lobby** on both PCs. Each join should log `0x35`.
+2. On one PC, select the other player. Look for `0x36 → 0xb6`, then `0x06`
+   and `0x86`, and a `0x06` notice on the other player's connection.
+3. Choose **Send Custom Challenge**. The challenger sends `0x65` and the other
+   player receives `0xe5`. Accept it. The accepting PC sends `0x36` again and
+   then `0x65`. The challenger receives a `0x06` notice and `0xe5`.
+4. Check that both PCs load the match. Repeat with a decline and with the
+   challenger cancelling.
+
+See [Lobby challenges](lobby-challenges.md) for the message layouts.
+
 ## Rankings and Friends
 
 1. Finish a ranked Quick Match on both PCs. Then open Player Card, 2K Rating,

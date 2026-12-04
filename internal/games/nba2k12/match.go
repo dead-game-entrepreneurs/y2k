@@ -241,7 +241,9 @@ func (s *lobbySession) probeMatches(payload []byte) [][]byte {
 		seen[id] = true
 		candidate, found := s.lobby.matches[id]
 		status := uint32(0)
-		if searching && found && !searcher.private && !candidate.private &&
+		if !found && s.lobbyProbe(id) {
+			status = 1
+		} else if searching && found && !searcher.private && !candidate.private &&
 			candidate.host.player.ID != s.player.ID && candidate.version == searcher.version {
 			status = 1
 			s.introduceRanked(candidate.host)

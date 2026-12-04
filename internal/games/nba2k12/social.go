@@ -20,9 +20,10 @@ const (
 )
 
 type socialOffer struct {
-	from, to *lobbySession
-	route    uint16
-	voice    bool
+	from, to  *lobbySession
+	route     uint16
+	voice     bool
+	challenge bool
 }
 
 type offerState struct {
