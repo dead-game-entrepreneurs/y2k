@@ -95,6 +95,31 @@ one frame's check and differed at the next. The divergence happened inside
 one simulation step, about 66 seconds into play at the fixed step. A slow
 drift would not look like this.
 
+## Console against PCSX2 through the relay
+
+A ranked Quick Match between a PS2 and PCSX2 ran through the forced relay with
+the RNG logger enabled. PCSX2 used Chop division rounding, so both clients
+reported version `0x3c0027`. The match desynced about 68 seconds in.
+
+- `ee00 = 2045`, `ee08 = 7`, `0x009726f0 = 1`, markers `0x1114`.
+- Both rings agree through frame 2036. Frame 2037 has marker 17 locally and
+  20 from the PS2, so the clients diverged in the single loop pass between
+  those marker draws, which simulated frame 2028.
+- The PCSX2 log shows three gameplay draws in that pass, from `0x001d7954`,
+  `0x001d7ab0` and `0x00114638`. Most frames in the surrounding window draw
+  only from the same two functions.
+
+| Function | Caller | Draws |
+| --- | --- | --- |
+| `0x00114560` | `0x00115308`, for each of `DAT_009537e4` entries | Adds the step to `+0x24`. When it passes `+0x28`, runs script opcodes. Opcode 2 draws a wait of `(rand % 41 + 20) × 0.016666668` s, opcode 4 draws `rand % n`. |
+| `0x001d77b8` | `0x001cc100`, for each list entry | Counts `+0xc` down by the step and clamps it at zero, then draws a float duration through `0x004c6c60` and a weighted next state through `0x004c6bf8`. |
+
+Both decide how many draws to make by comparing accumulated floats with
+thresholds. A one-bit difference in float addition or subtraction moves a
+draw to another frame. PCSX2's EE FPU does not reproduce PS2 addition and
+subtraction exactly, so these timers are the likely divergence. What the two
+systems animate has not been identified.
+
 ## Known RNG hazard
 
 `0x00375cf0` updates shoe squeaks during live play. For each player it
