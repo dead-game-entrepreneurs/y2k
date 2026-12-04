@@ -37,8 +37,16 @@ entries and `0x003a42b8`.
 - When the interval is 1 and the four flags from `0x00954db4` (checked by
   `0x0011ce98`) are clear, `0x00132788` uses the measured time since the last
   frame instead, capped at 1/15 s. An offline exhibition in PCSX2 ran this
-  way: interval 1, flags clear. Two PS2s stay in step online, so online play
-  must take the fixed path. That still needs a check during an online match.
+  way: interval 1, flags clear.
+- Online play never uses measured time. `0x0011ce30(slot, interval, flag)`
+  stores a requested interval and flag in one of four slots at `0x00954db0`
+  and sets the frame interval to the largest request. The network frame
+  update `0x00190650` calls it with slot 3, interval 2 and flag 1, so every
+  online frame steps exactly `2 × frame time` (1/30 s). `0x0018ff70` and
+  `0x00194198` restore slot 3 to interval 1, flag 0 when the session ends.
+  A slower or faster emulator changes how long a frame takes, not `dt`.
+  Lockstep waits for the other player's input, so a slow side slows both
+  games down without changing the simulation.
 - With `FPUDiv.Roundmode = 3`, the frame time read `0x3C888888` (the PS2
   value) during the match. Right after boot, at the menus, it read
   `0x3C888889`.
@@ -158,8 +166,7 @@ timer with a threshold.
    may show more. PCSX2 aborted in `recRecompile` when the game moved from the
    demo into a match with conditional breakpoints set, so clear breakpoints
    before menus and loading screens.
-2. Check the frame interval and the flags at `0x00954db4` during an online
-   match.
+2. Confirm during an online match that `0x00b25f6c` reads 2.
 3. Rank decision points. A float comparison that controls an RNG draw, a
    timer threshold or game state is a candidate. One that only feeds
    rendering is not.
