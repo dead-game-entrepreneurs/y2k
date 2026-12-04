@@ -40,13 +40,29 @@ send their stock datagrams to the relay.
   partner's player ID. `0x001a4720` drops candidates whose probe round trip
   exceeds 200 ms, and a relayed probe would cross both players' paths. In the
   first hosted test the paths were 106 ms and 221 ms, so both clients
-  rejected each other. Answering locally measures only the searcher's path to
-  the relay, and the relay also advances the echoed timestamp by
-  75% of the searcher's TCP round trip (`TCP_INFO`), in the title's 9.216 MHz
-  ticks. A 221 ms searcher measures about 55 ms, so either player can search.
-  A zero timestamp, which marks a punch, is left unchanged. Gameplay still
-  takes the full relayed path.
-- A pairing with no forwarded datagram for 60 seconds is removed. The server
+  rejected each other.
+- When the relay proves an endpoint, it sends that client a kind 1 probe for
+  each ID its responder may be armed with: the Quick Match advertisement ID
+  and the lobby probe ID from `0x35`. The responder (`0x001f66d0`) echoes the
+  tagged timestamp, which gives the UDP round trip to the relay. Probe answers
+  then advance the echoed timestamp by 75% of that round trip, in the title's
+  9.216 MHz ticks. A zero timestamp, which marks a punch, is unchanged, and
+  nothing is credited before a measurement. An earlier version used the TCP
+  round trip, which read 601 ms for a PS2 whose ping was 221 ms and pushed the
+  timestamp past the reply.
+- A pairing with no forwarded datagram for 60 seconds is removed.
+- The relay parses kind 4 input the way `0x00130738` does: the first frame's
+  low seven bits, then records of `5 + 6 × max(1, popcount(pad mask))` bytes
+  plus a timing byte when bit 5 is set. It pairs both players' markers by
+  frame and logs `relay desync` at the first checked frame that differs,
+  `relay sync markers agree again` after 64 agreeing frames, a summary every
+  900 compared frames and `relay match ended` with totals.
+- `Y2K_RELAY_SYNC=mask` zeroes the markers in forwarded records. `0x0012fdc0`
+  skips zero markers, so neither client ends the match on a desync. The relay
+  still records the real markers, which shows whether a divergence persists.
+- `Y2K_RELAY_CAPTURE_DIR` receives `relay-<time>-<players>-frames.csv` (both
+  markers per frame) and `-datagrams.ndjson` (every forwarded datagram, before
+  masking, with millisecond offsets) for each match. The server
   logs `relay pair`, `relay endpoint` and `relay pair closed` with datagram
   counts.
 

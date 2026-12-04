@@ -5,7 +5,6 @@ import (
 	"context"
 	"log/slog"
 	"net/netip"
-	"time"
 
 	"github.com/dead-game-entrepreneurs/y2k/internal/protocol/vc"
 )
@@ -33,9 +32,16 @@ type ProfileStore interface {
 type Endpoint struct {
 	Public netip.Addr
 	LAN    netip.Addr
-	// RTT, when set, returns the current round-trip estimate of the control
-	// connection.
-	RTT func() time.Duration
+}
+
+// RelayConfig configures a title's forced gameplay relay.
+type RelayConfig struct {
+	Bind, Public netip.Addr
+	// MaskSync hides the title's peer sync check from both clients.
+	MaskSync bool
+	// CaptureDir, when set, receives per-match capture files.
+	CaptureDir string
+	Log        *slog.Logger
 }
 
 // Definition is selected before opening the listener. The greeting precedes
@@ -49,8 +55,8 @@ type Definition struct {
 	DefaultELF   string
 	LoadMaterial func(string) (Material, error)
 	OpenSession  func(vc.Player, Endpoint, func(vc.Frame), Services) Session
-	// OpenRelay, when set, binds the title's forced gameplay relay on bind and
-	// hands clients public as every peer address. The returned function serves
-	// until its context ends. It is called before sessions start.
-	OpenRelay func(bind, public netip.Addr, log *slog.Logger) (func(context.Context) error, error)
+	// OpenRelay, when set, binds the title's forced gameplay relay and hands
+	// clients its public address as every peer address. The returned function
+	// serves until its context ends. It is called before sessions start.
+	OpenRelay func(RelayConfig) (func(context.Context) error, error)
 }

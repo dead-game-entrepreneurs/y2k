@@ -42,7 +42,10 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 		log.Info("PostgreSQL account store ready", "game", cfg.Game.Key)
 	}
 	if cfg.RelayIP.IsValid() {
-		serveRelay, err := cfg.Game.OpenRelay(cfg.Listen.Addr(), cfg.RelayIP, log)
+		serveRelay, err := cfg.Game.OpenRelay(game.RelayConfig{
+			Bind: cfg.Listen.Addr(), Public: cfg.RelayIP, MaskSync: cfg.RelayMaskSync,
+			CaptureDir: cfg.RelayCaptureDir, Log: log,
+		})
 		if err != nil {
 			return fmt.Errorf("open relay: %w", err)
 		}
@@ -198,7 +201,7 @@ func session(ctx context.Context, conn net.Conn, cfg Config, accounts vc.Account
 			continue
 		default:
 			if titleSession == nil {
-				endpoint := game.Endpoint{Public: peerIP, LAN: login.LocalIP(), RTT: func() time.Duration { return tcpRTT(conn) }}
+				endpoint := game.Endpoint{Public: peerIP, LAN: login.LocalIP()}
 				titleSession = cfg.Game.OpenSession(player, endpoint, notify, services)
 				defer titleSession.Close()
 			}

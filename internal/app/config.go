@@ -23,6 +23,10 @@ type Config struct {
 	// RelayIP is the public IPv4 of the forced gameplay relay, or invalid
 	// when the relay is off.
 	RelayIP netip.Addr
+	// RelayMaskSync hides the title's peer sync check, and RelayCaptureDir
+	// receives per-match relay captures.
+	RelayMaskSync   bool
+	RelayCaptureDir string
 }
 
 func LoadConfig(args []string, usage io.Writer, games ...game.Definition) (Config, error) {
@@ -36,6 +40,8 @@ func LoadConfig(args []string, usage io.Writer, games ...game.Definition) (Confi
 	peerName := flags.String("peer-account", os.Getenv("Y2K_PEER_ACCOUNT"), "optional second local test profile")
 	relayMode := flags.String("relay", env("Y2K_RELAY", "off"), "gameplay relay: off or forced")
 	relayText := flags.String("relay-ip", env("Y2K_RELAY_IP", ""), "public IPv4 clients reach the relay on (defaults to the bind address)")
+	relaySync := flags.String("relay-sync", env("Y2K_RELAY_SYNC", "check"), "relay sync markers: check (stock) or mask (hide desync checks)")
+	relayCapture := flags.String("relay-capture-dir", env("Y2K_RELAY_CAPTURE_DIR", ""), "directory for per-match relay captures")
 	databaseURL := os.Getenv("Y2K_DATABASE_URL")
 	if err := flags.Parse(args); err != nil {
 		return Config{}, err
@@ -75,6 +81,9 @@ func LoadConfig(args []string, usage io.Writer, games ...game.Definition) (Confi
 		}
 	default:
 		return Config{}, fmt.Errorf("relay mode %q must be off or forced", *relayMode)
+	}
+	if *relaySync != "check" && *relaySync != "mask" {
+		return Config{}, fmt.Errorf("relay sync %q must be check or mask", *relaySync)
 	}
 	port := selected.Port
 	if *portText != "" {
@@ -120,6 +129,7 @@ func LoadConfig(args []string, usage io.Writer, games ...game.Definition) (Confi
 	return Config{
 		Listen: netip.AddrPortFrom(addr, port), Game: selected, Material: material,
 		DatabaseURL: databaseURL, Accounts: accounts, RelayIP: relayIP,
+		RelayMaskSync: *relaySync == "mask", RelayCaptureDir: *relayCapture,
 	}, nil
 }
 

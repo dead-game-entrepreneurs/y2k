@@ -36,7 +36,6 @@ type lobbySession struct {
 	player        vc.Player
 	peerIP        netip.Addr
 	lanIP         netip.Addr
-	rtt           func() time.Duration
 	notify        func(vc.Frame)
 	info          [memberInfoSize]byte
 	matchID       uint64

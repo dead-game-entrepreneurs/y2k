@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -15,7 +17,7 @@ import (
 )
 
 func quietRelay(public string) *gameRelay {
-	return newGameRelay(netip.MustParseAddr(public), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return newGameRelay(netip.MustParseAddr(public), slog.New(slog.NewTextHandler(io.Discard, nil)), relayConfig{})
 }
 
 // probe builds the 29-byte kind 1 or 2 frame from 0x001f63e8.
@@ -36,6 +38,26 @@ func handshake(sender uint64) []byte {
 	return binary.LittleEndian.AppendUint64(frame, 1)
 }
 
+// forwarded returns the single datagram route sends, if any, ignoring the
+// relay's own round-trip probes.
+func forwarded(t *testing.T, out []relayDatagram) (netip.AddrPort, []byte, bool) {
+	t.Helper()
+	var kept []relayDatagram
+	for _, d := range out {
+		if isProbe(d.payload, probeRequest) && binary.LittleEndian.Uint64(d.payload[probeStampOffset:])&^measureMask == measureTag {
+			continue
+		}
+		kept = append(kept, d)
+	}
+	if len(kept) > 1 {
+		t.Fatalf("route sent %d datagrams", len(kept))
+	}
+	if len(kept) == 0 {
+		return netip.AddrPort{}, nil, false
+	}
+	return kept[0].dst, kept[0].payload, true
+}
+
 func TestRelayRoutesIntroducedPlayers(t *testing.T) {
 	relay := quietRelay("203.0.113.50")
 	host := &lobbySession{player: vc.Player{ID: 1}, peerIP: netip.MustParseAddr("198.51.100.1")}
@@ -45,31 +67,26 @@ func TestRelayRoutesIntroducedPlayers(t *testing.T) {
 	now := time.Now()
 	route := func(data []byte, src netip.AddrPort) (netip.AddrPort, []byte, bool) {
 		t.Helper()
-		return relay.route(data, src, now)
+		return forwarded(t, relay.route(data, src, now))
 	}
 
 	if _, _, ok := route(probe(2, 1, 9), hostUDP); ok {
 		t.Fatal("routed a datagram before the players were introduced")
 	}
 	relay.pair(guest, host)
-	// The host's punch after its 0x06 notice proves its endpoint; the guest
-	// is not known yet.
 	if _, _, ok := route(probe(2, 1, 9), hostUDP); ok {
 		t.Fatal("forwarded to a guest whose address is unknown")
 	}
-	// A forged sender ID from another address does not take the guest's route.
 	if _, _, ok := route(handshake(2), netip.MustParseAddrPort("203.0.113.99:23658")); ok {
 		t.Fatal("bound a guest route from the wrong IPv4")
 	}
-	// The relay answers the guest's probe itself, as the host would.
 	if dst, reply, ok := route(probe(1, 2, 9), guestUDP); !ok || dst != guestUDP || !bytes.Equal(reply, probe(2, 1, 9)) {
 		t.Fatalf("probe answer = %v %x %t", dst, reply, ok)
 	}
 	if dst, data, ok := route(handshake(2), guestUDP); !ok || dst != hostUDP || !bytes.Equal(data, handshake(2)) {
 		t.Fatalf("guest handshake routed to %v, %t", dst, ok)
 	}
-	// Gameplay input (kind 4) and acknowledgements carry no sender ID.
-	input := append(binary.LittleEndian.AppendUint32(nil, 3), datagramInputKind, 5, 0)
+	input := append(binary.LittleEndian.AppendUint32(nil, 3), datagramInputKind, 5)
 	if dst, _, ok := route(input, hostUDP); !ok || dst != guestUDP {
 		t.Fatalf("host input routed to %v, %t", dst, ok)
 	}
@@ -81,7 +98,6 @@ func TestRelayRoutesIntroducedPlayers(t *testing.T) {
 		t.Fatal("routed input from an unproven port")
 	}
 
-	// A new introduction replaces the pairing, and idle pairings expire.
 	other := &lobbySession{player: vc.Player{ID: 3}, peerIP: netip.MustParseAddr("192.0.2.3")}
 	relay.pair(host, other)
 	if _, _, ok := route(handshake(2), guestUDP); ok {
@@ -90,6 +106,111 @@ func TestRelayRoutesIntroducedPlayers(t *testing.T) {
 	relay.sweep(now.Add(relayIdle + time.Second))
 	if len(relay.pairs) != 0 || len(relay.routes) != 0 {
 		t.Fatalf("idle sweep left %d pairs and %d routes", len(relay.pairs), len(relay.routes))
+	}
+}
+
+func TestRelayMeasuresRoundTripAndCreditsProbes(t *testing.T) {
+	relay := quietRelay("203.0.113.50")
+	host := &lobbySession{player: vc.Player{ID: 1}, peerIP: netip.MustParseAddr("198.51.100.1"), matchID: 7}
+	guest := &lobbySession{player: vc.Player{ID: 2}, peerIP: netip.MustParseAddr("192.0.2.2"), matchID: 8, probeID: 0x22}
+	relay.pair(host, guest)
+	hostUDP, guestUDP := netip.MustParseAddrPort("198.51.100.1:23658"), netip.MustParseAddrPort("192.0.2.2:23658")
+	now := time.Now()
+	relay.route(probe(2, 1, 7), hostUDP, now)
+
+	// Proving the guest's endpoint asks its responder for both armed IDs.
+	out := relay.route(handshake(2), guestUDP, now)
+	var measures [][]byte
+	for _, d := range out {
+		if d.dst == guestUDP && isProbe(d.payload, probeRequest) {
+			measures = append(measures, d.payload)
+		}
+	}
+	if len(measures) != 2 || binary.LittleEndian.Uint64(measures[0][probeEchoOffset:]) != 8 ||
+		binary.LittleEndian.Uint64(measures[1][probeEchoOffset:]) != 0x22 {
+		t.Fatalf("round-trip probes = %x", measures)
+	}
+	request := probe(1, 2, 7)
+	binary.LittleEndian.PutUint64(request[probeStampOffset:], 1_000_000)
+	if _, reply, _ := forwarded(t, relay.route(request, guestUDP, now)); binary.LittleEndian.Uint64(reply[probeStampOffset:]) != 1_000_000 {
+		t.Fatal("credited a probe before the round trip was measured")
+	}
+
+	// The responder echoes the tagged timestamp 220 ms later.
+	echo := probe(2, 2, 8)
+	copy(echo[probeStampOffset:], measures[0][probeStampOffset:])
+	if out := relay.route(echo, guestUDP, now.Add(220*time.Millisecond)); len(out) != 0 {
+		t.Fatalf("forwarded the relay's own echo: %v", out)
+	}
+	_, reply, ok := forwarded(t, relay.route(request, guestUDP, now))
+	if !ok {
+		t.Fatal("probe was not answered")
+	}
+	if got, want := binary.LittleEndian.Uint64(reply[probeStampOffset:]), uint64(1_000_000+165*ticksPerMillisecond); got != want {
+		t.Fatalf("echoed timestamp %d, want %d", got, want)
+	}
+	if _, reply, _ := forwarded(t, relay.route(probe(1, 2, 7), guestUDP, now)); binary.LittleEndian.Uint64(reply[probeStampOffset:]) != 0 {
+		t.Fatal("a zero timestamp punch gained a latency sample")
+	}
+}
+
+// inputDatagram builds a kind 4 datagram with one-pad records, as 0x0012f5f0
+// does, starting at frame first.
+func inputDatagram(first int, markers ...byte) []byte {
+	data := append(binary.LittleEndian.AppendUint32(nil, 0), datagramInputKind, byte(first&0x7f))
+	for _, m := range markers {
+		data = append(data, m, 0x01, 0, 0, 0)
+		data = append(data, make([]byte, 6)...)
+	}
+	return data
+}
+
+func TestRelayTracksAndMasksSyncMarkers(t *testing.T) {
+	relay := newGameRelay(netip.MustParseAddr("203.0.113.50"), slog.New(slog.NewTextHandler(io.Discard, nil)),
+		relayConfig{MaskSync: true, CaptureDir: t.TempDir()})
+	a := &lobbySession{player: vc.Player{ID: 1}, peerIP: netip.MustParseAddr("198.51.100.1")}
+	b := &lobbySession{player: vc.Player{ID: 2}, peerIP: netip.MustParseAddr("192.0.2.2")}
+	relay.pair(a, b)
+	aUDP, bUDP := netip.MustParseAddrPort("198.51.100.1:23658"), netip.MustParseAddrPort("192.0.2.2:23658")
+	now := time.Now()
+	relay.route(handshake(1), aUDP, now)
+	relay.route(handshake(2), bUDP, now)
+
+	// Frames 126-129 wrap the seven-bit frame number. Frame 128 disagrees.
+	_, masked, ok := forwarded(t, relay.route(inputDatagram(126, 5, 6, 7, 8), aUDP, now))
+	if !ok {
+		t.Fatal("input was not forwarded")
+	}
+	for i := 0; i < 4; i++ {
+		if masked[datagramHeaderSize+2+i*11]&markerMask != 0 {
+			t.Fatalf("marker %d was not masked: %x", i, masked)
+		}
+	}
+	relay.route(inputDatagram(126, 5, 6, 9, 8), bUDP, now)
+	match := relay.pairs[1].match
+	if match.compared != 4 || match.mismatched != 1 || match.first != 128 {
+		t.Fatalf("compared %d, mismatched %d, first %d", match.compared, match.mismatched, match.first)
+	}
+	// Redundant copies of earlier frames are not compared twice.
+	relay.route(inputDatagram(127, 6, 7, 8), aUDP, now)
+	if match.compared != 4 {
+		t.Fatalf("recompared redundant frames: %d", match.compared)
+	}
+	for frame := 130; frame < 130+syncRecovery; frame++ {
+		relay.route(inputDatagram(frame, 3), aUDP, now)
+		relay.route(inputDatagram(frame, 3), bUDP, now)
+	}
+	if match.recovered != 1 {
+		t.Fatalf("recoveries = %d", match.recovered)
+	}
+	files, _ := filepath.Glob(filepath.Join(relay.config.CaptureDir, "relay-*"))
+	relay.sweep(now.Add(relayIdle + time.Second))
+	if len(files) != 2 {
+		t.Fatalf("capture files = %v", files)
+	}
+	frames, _ := os.ReadFile(files[1])
+	if !bytes.Contains(frames, []byte("128,7,9,true,false")) {
+		t.Fatalf("frame capture missing the mismatch:\n%s", frames)
 	}
 }
 
@@ -126,8 +247,6 @@ func TestRelayForwardsOverUDP(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Retry until the relay has learned both endpoints, as the stock client
-	// resends probes.
 	exchange := func(from, to *net.UDPConn, data []byte) []byte {
 		t.Helper()
 		buffer := make([]byte, 64)
@@ -144,7 +263,7 @@ func TestRelayForwardsOverUDP(t *testing.T) {
 		t.Fatal("no datagram arrived")
 		return nil
 	}
-	send(hostConn, probe(2, 1, 9)) // the host's punch after its 0x06 notice
+	send(hostConn, probe(2, 1, 9))
 	if got := exchange(guestConn, guestConn, probe(1, 2, 9)); !bytes.Equal(got, probe(2, 1, 9)) {
 		t.Fatalf("guest probe answer %x", got)
 	}
@@ -171,29 +290,5 @@ func TestForcedRelayReplacesPeerAddresses(t *testing.T) {
 	}
 	if p := alice.lobby.relay.pairs[1]; p == nil || p != alice.lobby.relay.pairs[2] {
 		t.Fatal("introduction did not pair the players on the relay")
-	}
-}
-
-func TestRelayCreditsSearcherRoundTrip(t *testing.T) {
-	relay := quietRelay("203.0.113.50")
-	host := &lobbySession{player: vc.Player{ID: 1}, peerIP: netip.MustParseAddr("198.51.100.1")}
-	guest := &lobbySession{player: vc.Player{ID: 2}, peerIP: netip.MustParseAddr("192.0.2.2"),
-		rtt: func() time.Duration { return 220 * time.Millisecond }}
-	relay.pair(host, guest)
-	now := time.Now()
-	relay.route(probe(2, 1, 9), netip.MustParseAddrPort("198.51.100.1:23658"), now)
-	guestUDP := netip.MustParseAddrPort("192.0.2.2:23658")
-
-	request := probe(1, 2, 9)
-	binary.LittleEndian.PutUint64(request[probeStampOffset:], 1_000_000)
-	_, reply, ok := relay.route(request, guestUDP, now)
-	if !ok {
-		t.Fatal("probe was not answered")
-	}
-	if got, want := binary.LittleEndian.Uint64(reply[probeStampOffset:]), uint64(1_000_000+165*ticksPerMillisecond); got != want {
-		t.Fatalf("echoed timestamp %d, want %d", got, want)
-	}
-	if _, reply, _ := relay.route(probe(1, 2, 9), guestUDP, now); binary.LittleEndian.Uint64(reply[probeStampOffset:]) != 0 {
-		t.Fatal("a zero timestamp punch gained a latency sample")
 	}
 }

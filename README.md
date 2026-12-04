@@ -150,6 +150,8 @@ Allow or forward these ports:
 | `Y2K_PEER_ACCOUNT`, `Y2K_PEER_PASSWORD` | empty | Optional second seeded profile with ID 2 |
 | `Y2K_RELAY` | `off` | `forced` sends all match traffic through the server's UDP 23658 relay |
 | `Y2K_RELAY_IP` | `Y2K_BIND` | Public IPv4 clients reach the relay on; required when binding `0.0.0.0` |
+| `Y2K_RELAY_SYNC` | `check` | `mask` zeroes relayed sync markers so the game never ends a match on a desync; the relay still logs them |
+| `Y2K_RELAY_CAPTURE_DIR` | empty | Directory for per-match frame and datagram captures; Compose mounts `./captures` at `/captures` |
 | `Y2K_UID`, `Y2K_GID` | `1000` | Compose process UID and GID |
 
 A standalone binary without `Y2K_DATABASE_URL` keeps nothing on disk and
