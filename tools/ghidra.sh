@@ -69,6 +69,18 @@ case "${1:-}" in
       0039dbf8 001cd9f0 0010b258 001020e0 0037f508 001be570 0011e110; do
       roots+=("s$a=0x$a")
     done
+    # Code reached only through pointers: player behaviour descriptors, the
+    # script native table and callbacks seen in live call stacks.
+    data=docs/games/nba2k12/data
+    for f in $(awk -F, 'NR>1{print $2; if($3!="")print $3}' "$data/behavior-descriptors.csv" | sort -u); do
+      roots+=("behavior=$f")
+    done
+    for f in $(awk -F, 'NR>1{print $3; if($4!="")print $4}' "$data/script-natives.csv" | sort -u); do
+      roots+=("native=$f")
+    done
+    for f in 0x0029f3e0 0x00210860 0x00244974 0x0039d650 0x00397370 0x0011be94; do
+      roots+=("callback=$f")
+    done
     exec "$headless" ghidra nba2k12 \
       -process SLUS_219.50 -noanalysis -readOnly \
       -scriptPath ghidra/scripts -postScript MapCalls.java \

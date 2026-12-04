@@ -34,13 +34,28 @@ entries and `0x003a42b8`.
   down, not a measurement. `DAT_00b25f68` is `1.0 / 60` from `0x004d7ec0`.
   The result matches a PS2 only when PCSX2 divides with Chop rounding (see
   [the version attribute](network-flow.md#matchmaking-discovery)).
-- When the interval is 1 and the flags at `0x00954db4` are clear,
-  `0x00132788` uses measured time instead. The in-game interval during online
-  play still needs a live check.
+- When the interval is 1 and the four flags from `0x00954db4` (checked by
+  `0x0011ce98`) are clear, `0x00132788` uses the measured time since the last
+  frame instead, capped at 1/15 s. An offline exhibition in PCSX2 ran this
+  way: interval 1, flags clear. Two PS2s stay in step online, so online play
+  must take the fixed path. That still needs a check during an online match.
+- With `FPUDiv.Roundmode = 3`, the frame time read `0x3C888888` (the PS2
+  value) during the match. Right after boot, at the menus, it read
+  `0x3C888889`.
 - `0x003a42b8` passes `dt` through `0x0011d030`, which only changes it when
   the debug slow-motion flag `0x00b81f24` is set.
 - The lockstep input step itself counts per-button float timers down by `dt`
   in `0x00131010`.
+
+## Random number generators
+
+`0x004c6bf8` steps whichever generator state is passed in `a0`, and
+`0x004c6c60` turns one step into a float in [0, 1). The synced gameplay
+generator is the state at `0x0099d4b8`: the lockstep input step draws its
+sync marker from it at `0x0013285c`. `0x004c6ce0` steps a second state at
+`0x00b1e3a0`, which feeds non-synced code such as `0x0012e3b0`. The counts
+below count every call to `0x004c6bf8` and `0x004c6c60`. All 22 live call
+sites so far used `0x0099d4b8`.
 
 ## World update subsystems
 
@@ -65,11 +80,11 @@ unresolved indirect calls.
 | 11 | `0x00487ec8` | 14 | 6 | 2 | 0 | 2 | |
 | 12 | `0x00491bb8` | 31 | 75 | 13 | 0 | 1 | Skipped in mode 4 |
 | 13 | `0x00304e48` | 57 | 124 | 26 | 0 | 6 | |
-| 14 | `0x004b59e0` | 10 | 30 | 12 | 5 | 1 | Reaches the state timers (`0x001cc100` → `0x001d77b8`) |
+| 14 | `0x004b59e0` | 10 | 30 | 12 | 5 | 1 | Also reaches the state timers (`0x001cc100` → `0x001d77b8`) |
 | 15 | `0x003a2108` | 9 | 21 | 18 | 0 | 0 | |
 | 16 | `0x004b7ad0` | 16 | 29 | 14 | 3 | 0 | |
 | 17 | `0x0037b360` | 14 | 84 | 19 | 0 | 1 | |
-| 18 | `0x00384af8` | 5 | 5 | 2 | 0 | 0 | Skipped in modes 7 and 8 |
+| 18 | `0x00384af8` | 5 | 5 | 2 | 0 | 0 | Skipped in modes 7 and 8. The state timers ran from here live (`0x001cce88`) |
 | 19 | `0x00386c18` | 35 | 9 | 6 | 3 | 0 | Script timers (`0x00115308` → `0x00114560`) and state timers |
 | 20 | `0x003a05c0` | 13 | 18 | 7 | 4 | 0 | |
 | 21 | `0x003945e0` | 18 | 21 | 5 | 0 | 0 | |
@@ -77,16 +92,59 @@ unresolved indirect calls.
 | 23 | `0x0011e110` | 842 | 352 | 50 | 27 | 19 | Also reaches the script timers |
 | | 13 others | 40 | 17 | 12 | 0 | 3 | |
 
-[gameplay-rng-callers.csv](data/gameplay-rng-callers.csv) lists the 131
-functions that call `0x004c6bf8` or `0x004c6c60`, with their subsystem, depth
-and float counts. Three functions under `0x00202b90` hold 70 of the 258
-sites: `0x0021c980` (32), `0x002b48e0` (29) and `0x0023e0a8` (9).
+Three functions under `0x00202b90` hold 70 of the 258 sites: `0x0021c980`
+(32), `0x002b48e0` (29) and `0x0023e0a8` (9).
+
+## Code reached through pointers
+
+Direct calls miss part of the simulation. Breakpoints on `0x004c6bf8` and
+`0x004c6c60` during a CPU demo game in PCSX2 collected 22 distinct call sites
+on the gameplay generator ([live-rng-stacks.csv](data/live-rng-stacks.csv)).
+Eight indirect calls lead to draws that the direct-call map did not reach:
+
+| Call site | Dispatcher | Targets seen | Where the target comes from |
+| --- | --- | --- | --- |
+| `0x00228ea4` | `0x00228e58` | `0x0021c240`, `0x00230a98`, `0x00232f58` | Player behaviour stack. Entries of `0x70` bytes from `+0x460` in the player (`0x00229270`) point to a descriptor whose first word is the update function |
+| `0x004c3684` | `0x004c34a0` | `0x00398230`, `0x00399818` | Script native table at `0x00b1d810`, 12-byte entries `{argument count, function, second function}` indexed by native number |
+| `0x001087a0` | `0x00108710` | `0x0029f3e0` | Function pointer at `0x0053c348` |
+| `0x00214524` | `0x00213f28` | `0x00210860` | Function pointer at `0x00536bd4` |
+| `0x00245fb8` | `0x00245ef0` | `0x00244974` | Not stored as a plain pointer |
+| `0x00397a1c` | `0x00397908` | `0x0011be94` | Not stored as a plain pointer |
+| `0x0011ba8c` | `0x0011b9b8` | `0x0039d650` | Not stored as a plain pointer |
+| `0x0011cd44` | `0x0011cc78` | `0x00397370` | Not stored as a plain pointer |
+
+Behaviour descriptors are 16-byte records `{update, second function, flags,
+pointer to the record itself}`. The self-pointer makes them easy to scan for:
+114 records from `0x009e5ab0` to `0x00a06258` name 155 functions
+([behavior-descriptors.csv](data/behavior-descriptors.csv)). The script
+native table has 245 entries
+([script-natives.csv](data/script-natives.csv)). Natives 169 (`0x00398230`)
+and 245 (`0x00399818`) drew in the live stacks. Scripts in subsystem 4 called
+them through the interpreter at `0x001183d8`.
+
+Adding these as roots after the subsystems grows the map:
+
+| Reached from | Functions | Float ops | Float compares | RNG sites | RNG functions |
+| --- | --- | --- | --- | --- | --- |
+| Subsystems | 5,409 | 6,685 | 1,923 | 258 | 131 |
+| Behaviour descriptors | 479 | 1,373 | 581 | 58 | 42 |
+| Script natives | 549 | 227 | 78 | 16 | 15 |
+| Live callbacks | 177 | 660 | 381 | 29 | 22 |
+| Total | 6,614 | 8,945 | 2,963 | 361 | 210 |
+
+Every function in the live stacks is now in the map.
+[gameplay-rng-callers.csv](data/gameplay-rng-callers.csv) lists the 210
+functions that call `0x004c6bf8` or `0x004c6c60`, with the subsystem or table
+that reaches them, depth and float counts. Several live draws feed a float
+compare right away, such as `c.lt.s` after `0x002433ac`, `0x002330e0` and
+`0x0039d6fc`. Those are chance rolls, where the threshold's float math
+decides the outcome.
 
 ## What diverged so far
 
 | Capture | Diverging draws | Where |
 | --- | --- | --- |
-| PS2 against PCSX2, frame 2037 | `0x001d7954`, `0x001d7ab0` in `0x001d77b8`; `0x00114638` in `0x00114560` | Subsystems 14 and 19 (state and script timers) |
+| PS2 against PCSX2, frame 2037 | `0x001d7954`, `0x001d7ab0` in `0x001d77b8`; `0x00114638` in `0x00114560` | Subsystems 18 and 19 (state and script timers), confirmed live |
 | Unicorn rounding experiment | Up to three draws in `0x003759d8` | Subsystem 7 (shoe squeaks) |
 
 Both live suspects decide when to draw by comparing an accumulated float
@@ -94,13 +152,18 @@ timer with a threshold.
 
 ## Next steps
 
-1. Resolve the 392 indirect calls. A PCSX2 run with breakpoints on the RNG
-   draw functions during a match gives real call stacks. Static vtable
-   recovery can fill in the rest.
-2. Rank decision points. A float comparison that controls an RNG draw, a
+1. Resolve the remaining indirect calls (423 in the extended map). The
+   behaviour stack and script natives cover the dispatchers seen so far.
+   Sampling during a human-played match, especially shots, fouls and steals,
+   may show more. PCSX2 aborted in `recRecompile` when the game moved from the
+   demo into a match with conditional breakpoints set, so clear breakpoints
+   before menus and loading screens.
+2. Check the frame interval and the flags at `0x00954db4` during an online
+   match.
+3. Rank decision points. A float comparison that controls an RNG draw, a
    timer threshold or game state is a candidate. One that only feeds
    rendering is not.
-3. Use relay captures and RNG logger dumps to confirm which candidates diverge
+4. Use relay captures and RNG logger dumps to confirm which candidates diverge
    between a PS2 and PCSX2, then make only those calculations match the PS2.
 
 ## Regenerating
@@ -110,7 +173,10 @@ tools/ghidra.sh map work/nba2k12/worldmap.tsv
 tools/ghidra.sh callers work/nba2k12/callers.txt 0x00114560 0x001d77b8
 ```
 
-[MapCalls.java](../../../ghidra/scripts/MapCalls.java) writes one row per
-reachable function: root, depth, size, float arithmetic, compares and
+`map` adds the behaviour descriptors, script natives and live callbacks from
+the data files as roots after the subsystems.
+[MapCalls.java](../../../ghidra/scripts/MapCalls.java) creates functions at
+roots that analysis never made functions, and writes one row per reachable
+function: root, depth, size, float arithmetic, compares and
 conversions, gameplay RNG calls, calls to the separate generator
 (`0x004c6ce0`), indirect calls and caller count.

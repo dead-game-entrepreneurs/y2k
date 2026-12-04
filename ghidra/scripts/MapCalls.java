@@ -36,8 +36,16 @@ public class MapCalls extends GhidraScript {
         Map<Function, Row> rows = new LinkedHashMap<>();
         for (int a = 1; a < args.length; a++) {
             String[] parts = args[a].split("=", 2);
-            Function root = getFunctionAt(toAddr(Long.decode(parts[1])));
-            if (root == null) root = getFunctionContaining(toAddr(Long.decode(parts[1])));
+            Address start = toAddr(Long.decode(parts[1]));
+            Function root = getFunctionAt(start);
+            if (root == null) {
+                // Targets reached only through pointer tables may never have
+                // been made functions. The project is read-only, so this
+                // analysis is not saved.
+                if (getInstructionAt(start) == null) disassemble(start);
+                root = createFunction(start, null);
+            }
+            if (root == null) root = getFunctionContaining(start);
             if (root == null) {
                 println("No function at " + parts[1]);
                 continue;
