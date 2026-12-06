@@ -72,10 +72,10 @@ case "${1:-}" in
     # Code reached only through pointers: player behaviour descriptors, the
     # script native table and callbacks seen in live call stacks.
     data=docs/games/nba2k12/data
-    for f in $(awk -F, 'NR>1{print $2; if($3!="")print $3}' "$data/behavior-descriptors.csv" | sort -u); do
+    for f in $(awk -F, 'NR>1{sub(/\r$/,""); print $2; if($3!="")print $3}' "$data/behavior-descriptors.csv" | sort -u); do
       roots+=("behavior=$f")
     done
-    for f in $(awk -F, 'NR>1{print $3; if($4!="")print $4}' "$data/script-natives.csv" | sort -u); do
+    for f in $(awk -F, 'NR>1{sub(/\r$/,""); if($3!="")print $3; if($4!="")print $4}' "$data/script-natives.csv" | sort -u); do
       roots+=("native=$f")
     done
     for f in 0x0029f3e0 0x00210860 0x00244974 0x0039d650 0x00397370 0x0011be94; do

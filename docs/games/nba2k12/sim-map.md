@@ -65,6 +65,19 @@ sync marker from it at `0x0013285c`. `0x004c6ce0` steps a second state at
 below count every call to `0x004c6bf8` and `0x004c6c60`. All 22 live call
 sites so far used `0x0099d4b8`.
 
+How each generator is seeded:
+
+| State | Seeded by | Seed | Reseeded for an online match |
+| --- | --- | --- | --- |
+| `0x0099d4b8` (synced) | `0x00131f80` at boot, then `0x0018e258` | Boot timer, then the shared match seed | Yes, by `0x0018e258` from `0x00190650` |
+| `0x00b1e3a0` | `0x00131f80` at boot through `0x004c6cb8` | Boot timer (`0x004f52f0`) | No |
+| `0x00a56bd8` | `0x0033d010`, `0x00425128` | Timer | No |
+
+`0x0018e258` sets up an online match. It reseeds the synced generator and
+calls `0x003e9748`, which resets the game state block at `0x00a57de0` and
+draws one synced bit. It never touches the other two states, so they differ
+between any two consoles for the whole match.
+
 ## World update subsystems
 
 `0x003a42b8` calls these in order with `dt`. Each row counts the functions
@@ -148,6 +161,75 @@ compare right away, such as `c.lt.s` after `0x002433ac`, `0x002330e0` and
 `0x0039d6fc`. Those are chance rolls, where the threshold's float math
 decides the outcome.
 
+## What could make two consoles diverge
+
+Two PS2s desynced once in two matches, so something besides float rounding
+can split the simulation. A static review with
+[Fragility.java](../../../ghidra/scripts/Fragility.java),
+[PadAccess.java](../../../ghidra/scripts/PadAccess.java),
+[CallArgs.java](../../../ghidra/scripts/CallArgs.java) and
+[RangeRefs.java](../../../ghidra/scripts/RangeRefs.java) checked the ways a
+console's own state can reach the world update.
+
+### Candidates
+
+1. **Per-console generators inside the world update.** The simulation draws
+   from `0x00b1e3a0` and `0x00a56bd8`, which are seeded from each console's
+   timer and never reseeded (see above). Every draw differs between consoles
+   from the first frame. The uses found are cosmetic:
+
+   | Function | Generator | Use |
+   | --- | --- | --- |
+   | `0x001bb308`, `0x001bada8`, `0x001bbfc0` | `0x00b1e3a0` | Front-end music playlist |
+   | `0x003848a0` | `0x00b1e3a0` | Crowd setup shuffle |
+   | `0x004c17c8` | `0x00b1e3a0` | Particle positions and velocities |
+   | `0x0012e3b0` | `0x00b1e3a0` | Random intervals in the draw list at `0x00b8ba60`, rendered by `0x0012e9c8` |
+   | `0x00399570` | `0x00b1e3a0` | A random angle passed to `0x0010dbc8` |
+   | `0x0010e6d0`, `0x0010ad28` | `0x00b1e3a0` | Camera shake offsets in the camera structs (`0x4e0` bytes each, near `0x00951e60`). Script native `0x003076b8` and `0x003a2c60` start the shake through `0x0010e690` |
+   | `0x003ad538`, `0x003ae6a0` | `0x00a56bd8` | Event queue entries with random IDs and variants in subsystem 23 |
+
+   A desync needs one of these outputs to reach gameplay. The camera is the
+   most likely path: script natives such as `0x00110148` read camera fields,
+   so a script that uses camera state would see different values on each
+   console. No such use has been confirmed. Code outside the simulation, such
+   as `0x001929e0` and `0x00192c08` in the network code, also steps
+   `0x00b1e3a0`.
+2. **Synced draws on paths outside the simulation.** 806 call sites pass the
+   synced state. 441 functions contain them, and 256 of those are reachable
+   from a root without passing through the simulation map. Many of those roots
+   are pointer-table targets that the simulation may also reach. One case is
+   proven: after a match ended, one PCSX2 drew from `0x003e97c4`
+   (`0x003e9748`) and the other did not. That was after play, but it shows
+   the synced generator can be touched by flow that differs between consoles.
+   A draw like that during play would desync at once.
+3. **Audio and streaming completion.** The IOP returns sound and disc status
+   by DMA, which this review cannot see. Code that draws from the synced
+   generator when a sound or stream finishes would draw at a wall-clock time,
+   and lockstep stalls shift that time differently on each console. The event
+   queue in candidate 1 is a place to start.
+
+### Ruled out
+
+- **Pads.** The pad table at `0x009726fc` holds 16 slots of `0x224` bytes,
+  eight per console. Each slot has the input lockstep applied at `+0x004` and
+  the local console's raw pad at `+0x114`. Every simulation read of buttons,
+  sticks and analog values uses the applied half. Only `0x00113138` and
+  `0x00195c78` read the raw half, to store the controller type names in
+  `0x00b80558`. Rumble (`0x00131550`) writes to the local pad and keeps no
+  state.
+- **Frame step.** Fixed at `2 × frame time` online (see
+  [Frame time](#frame-time)).
+- **Background threads and interrupts.** Seven threads and the
+  interrupt and DMA handlers registered through the syscall wrappers write
+  109 addresses. The simulation reads four groups of them, all in the
+  renderer, the network library or other library code. The cycle counter is
+  not read anywhere in the simulation.
+- **The relay.** Both input streams in the PS2 capture were clean.
+
+Two PCSX2 instances with the same build and settings played two matches on
+2026-12-06, one with 350 ms of added delay, without a mismatch. Their RNG
+logs agreed draw for draw over the last 4,400 frames of the first match.
+
 ## What diverged so far
 
 | Capture | Diverging draws | Where |
@@ -177,7 +259,11 @@ local player. The float timers may be only part of the PCSX2 problem.
    rendering is not.
 4. Use relay captures and RNG logger dumps to confirm which candidates diverge
    between a PS2 and PCSX2, then make only those calculations match the PS2.
-5. Find the draw behind the console-against-console desync. Two PCSX2
+5. Test the per-console generators. Reseed `0x00b1e3a0` and `0x00a56bd8`
+   from the shared match seed in `0x0018e258`. If desyncs stop or become
+   rarer, candidate 1 is confirmed and the reseed becomes the fix, as long as
+   only the simulation draws from those states during play.
+6. Find the draw behind the console-against-console desync. Two PCSX2
    instances with the same settings compute the same floats, so a split
    between them through the relay is the same machine-dependent bug. Run
    both with the RNG logger and compare the logs at the first differing
