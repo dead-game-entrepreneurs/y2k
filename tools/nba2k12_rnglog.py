@@ -323,9 +323,12 @@ def command_reset(args):
 def command_dump(args):
     pine = connect(args)
     count, capacity = header(pine)
-    kept = min(count, capacity)
-    first = count - kept
     raw = pine.read(ENTRIES, capacity * ENTRY_SIZE)
+    # The game keeps drawing while the ring is read. Draws made meanwhile
+    # overwrite the oldest slots, so drop every slot that may have been reused.
+    after, _ = header(pine)
+    first = min(max(0, after - capacity), count)
+    kept = count - first
     with open(args.output, "w", newline="") as file:
         writer = csv.writer(file)
         writer.writerow(["draw", "frame", "caller", "i", "j"])
@@ -354,7 +357,7 @@ def command_diff(args):
     if args.by_frame:
         # Online dumps start at different draw counts; align on lockstep frames.
         # Skip each dump's oldest frame, which the ring may have cut short.
-        oldest = max(a[0][1], b[0][1]) if a and b else 0
+        oldest = max(min(r[1] for r in a), min(r[1] for r in b)) if a and b else 0
         common = sorted(({r[1] for r in a} & {r[1] for r in b}) - {oldest})
         common = [frame for frame in common if frame > oldest]
         if not common:
