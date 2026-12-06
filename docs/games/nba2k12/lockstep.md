@@ -179,6 +179,25 @@ out about 50 seconds later, while the `.77` console stayed connected for
 hours. The `.19` console froze or lost its network. The players saw these as
 desyncs, but the simulation never diverged.
 
+The server and the household connection are ruled out:
+
+- In the 30 seconds before each stop, the server sent the `.19` console only
+  replies (`0xfe`) to its own keepalives (`0x7e`, about every 15 seconds).
+  Its next keepalive never arrived, and the server closed the connection
+  with a read timeout about 90 seconds after the last one.
+- The `.19` console's input stream was steady to the end: the gaps in its
+  last 30 seconds matched the 90 seconds before, with no sign of congestion.
+  It stopped between one datagram and the next.
+- The `.77` console shared the same public address and router and kept
+  working throughout.
+- The same server build had run a 52-minute match between the same two
+  consoles on 2026-12-04, and the `.77` console later played 13 minutes
+  against PCSX2 without a stop.
+
+The other console's lockstep step ends the match after 20 seconds without
+input, which is how the `.77` console left each time. A console that freezes
+cannot tell its peer it is leaving, so this is the expected result.
+
 The relay now logs `relay input stalled` when one side keeps sending while
 the other has been silent for 3 seconds, `relay input resumed` when it comes
 back, and `stopped_first` in `relay match ended`.
