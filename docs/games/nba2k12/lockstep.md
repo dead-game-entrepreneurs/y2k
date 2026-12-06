@@ -159,9 +159,29 @@ the first match the player on console 6 was the active one. In the second it
 was the player on console 5.
 
 The input delay (`ee08`) was not captured, so the simulated frame behind the
-first differing marker is not known. Frame labels in this relay capture have
-not been checked against the game's `ee00`. The timing byte that the game
-sends every 256 frames falls 128 frames off the relay's numbering.
+first differing marker is not known. The relay numbered this capture's frames
+128 too high: the first datagram's seven-bit frame number was read as
+positive when the match starts at a negative pre-roll frame. The relay now
+counts those frames as negative, so its frame numbers match the game's
+lockstep counter and the RNG logger.
+
+### Matches that stopped on one console
+
+On 2026-12-05 the same household played five more relayed matches between two
+PS2s (LAN addresses `.19` and `.77`). The relay compared every frame and found
+no marker mismatch in any of them. Every match ended the same way: the `.19`
+console stopped sending input in the middle of ordinary play, with no
+disconnect message, after 3 to 11 minutes. The other console sent resend
+requests (one-byte kind 4 payloads) for about 19 seconds, then gave up and
+sent the match reports (`0x54`, `0x55`, `0x51` and the 32 KB `0x4a`). The
+`.19` console's control connection went silent at the same moment and timed
+out about 50 seconds later, while the `.77` console stayed connected for
+hours. The `.19` console froze or lost its network. The players saw these as
+desyncs, but the simulation never diverged.
+
+The relay now logs `relay input stalled` when one side keeps sending while
+the other has been silent for 3 seconds, `relay input resumed` when it comes
+back, and `stopped_first` in `relay match ended`.
 
 ## Known RNG hazard
 
