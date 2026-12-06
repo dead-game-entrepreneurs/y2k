@@ -23,12 +23,52 @@ type lobbyService struct {
 	mu          sync.Mutex
 	socialMu    sync.Mutex
 	online      map[uint64]*lobbySession
+	players     map[uint64]*lobbySession // every open session, for the menu counts
 	offers      map[socialOffer]offerState
 	members     map[uint64]*lobbySession
 	matches     map[uint64]matchAdvertisement
 	nextMatchID uint64
-	// relay is set before sessions start when forced relay is enabled.
-	relay *gameRelay
+	// relay and policy are set before sessions start when the relay is on.
+	relay  *gameRelay
+	policy *relayPolicy
+}
+
+// relayed reports whether two players reach each other through the relay.
+// Players behind one public address without usable LAN addresses are
+// relayed at once: their only direct path is the router's hairpin, which
+// most routers lack.
+func (l *lobbyService) relayed(a, b *lobbySession) bool {
+	if l.relay == nil {
+		return false
+	}
+	if a.peerIP == b.peerIP && !lanReachable(a, b) {
+		return true
+	}
+	return l.policy.relayed(a.player.ID, b.player.ID)
+}
+
+// lanReachable reports whether two players behind one NAT reported distinct
+// private LAN addresses. Emulators in sockets mode report the virtual address
+// of their own network (192.0.2.100 in PCSX2 and ARMSX2), which is useless to
+// a peer.
+func lanReachable(a, b *lobbySession) bool {
+	return a.peerIP == b.peerIP && a.lanIP.Is4() && a.lanIP.IsPrivate() &&
+		b.lanIP.Is4() && b.lanIP.IsPrivate() && a.lanIP != b.lanIP
+}
+
+// introduced records a direct introduction for the adaptive relay, or links
+// the pair on the relay. lock selects the link when the server knows the pair
+// will play or talk next.
+func (l *lobbyService) introduced(a, b *lobbySession, lock bool) {
+	switch {
+	case l.relay == nil:
+	case l.relayed(a, b) && lock:
+		l.relay.prefer(a, b)
+	case l.relayed(a, b):
+		l.relay.pair(a, b)
+	default:
+		l.policy.direct(a.player.ID, b.player.ID)
+	}
 }
 
 type lobbySession struct {
@@ -47,12 +87,18 @@ type lobbySession struct {
 	privateMatch  privateMatchAccess
 	mailboxReady  bool
 	services      game.Services
+	presence      uint32 // last 0x08 flags
+	countQuery    []byte // last 0x0c request, replayed for count pushes
 }
 
 func (s *lobbySession) Close() {
 	s.lobby.mu.Lock()
 	s.removeMatch()
 	s.leaveLobby()
+	s.lobby.leave(s)
+	if s.lobby.relay != nil && s.lobby.players[s.player.ID] == nil {
+		s.lobby.relay.release(s.player.ID)
+	}
 	for peer := range s.introductions {
 		delete(peer.introductions, s)
 	}
@@ -60,24 +106,44 @@ func (s *lobbySession) Close() {
 	s.closeSocial()
 }
 
-// addressOf returns the IPv4 this player should use to reach peer. With the
-// forced relay it is always the relay. Otherwise players
-// behind one NAT share a public address, so they get each other's LAN address
+// addressOf returns the IPv4 this player should use to reach peer: the relay
+// when the pair is relayed (always in forced mode). Otherwise players behind
+// one NAT share a public address, so they get each other's LAN address
 // instead of relying on hairpin NAT.
 func (s *lobbySession) addressOf(peer *lobbySession) [4]byte {
-	if s.lobby.relay != nil {
+	if s.lobby.relayed(s, peer) {
 		return s.lobby.relay.public
 	}
-	if peer.peerIP == s.peerIP && peer.lanIP.Is4() && peer.lanIP.IsPrivate() &&
-		s.lanIP.Is4() && s.lanIP.IsPrivate() {
+	if lanReachable(s, peer) {
 		return peer.lanIP.As4()
 	}
 	return peer.peerIP.As4()
 }
 
+// leaveLobby runs with the lobby lock held.
 func (s *lobbySession) leaveLobby() {
 	if s.lobby.members[s.player.ID] == s {
 		delete(s.lobby.members, s.player.ID)
+		event := binary.LittleEndian.AppendUint32(nil, memberLeft)
+		s.lobby.pushMemberEvent(s, binary.LittleEndian.AppendUint64(event, s.player.ID))
+	}
+}
+
+// Lobby events in 0xeb (0x001ebb90): a u32 event, then for a join the same
+// member row 0xe3 carries, and for a departure the player ID. The lobby
+// screen installs both callbacks with its 0x63 request (0x001f0630).
+const (
+	memberJoined = 0
+	memberLeft   = 1
+)
+
+// pushMemberEvent sends a lobby event to every other member. It runs with
+// the lobby lock held.
+func (l *lobbyService) pushMemberEvent(from *lobbySession, body []byte) {
+	for _, member := range l.members {
+		if member != from {
+			member.notify(vc.Frame{Opcode: 0xeb, Payload: body})
+		}
 	}
 }
 
@@ -86,6 +152,8 @@ func (s *lobbySession) Replies(ctx context.Context, frame vc.Frame) [][]byte {
 	switch frame.Opcode {
 	case 0x10, 0x11, 0x12, 0x13:
 		return s.mailbox(ctx, frame)
+	case 0x0c:
+		return s.playerCounts(payload)
 	case 0x0e:
 		return s.saveOpponentFeedback(ctx, payload)
 	case 0x2d, 0x2e, 0x2f:
@@ -151,6 +219,8 @@ func (s *lobbySession) Replies(ctx context.Context, frame vc.Frame) [][]byte {
 		s.lobby.mu.Lock()
 		copy(s.info[:], payload[8:])
 		s.lobby.members[s.player.ID] = s
+		joined := binary.LittleEndian.AppendUint32(nil, memberJoined)
+		s.lobby.pushMemberEvent(s, appendMember(joined, s))
 		s.lobby.mu.Unlock()
 		return [][]byte{{0x60, 0, 0, 0, 0}}
 	case 0x61:
@@ -222,14 +292,19 @@ func (s *lobbySession) memberList(id uint32) []byte {
 	slices.Sort(ids)
 	body := binary.LittleEndian.AppendUint32(nil, uint32(len(ids)))
 	for _, id := range ids {
-		member := s.lobby.members[id]
-		body = binary.LittleEndian.AppendUint64(body, id)
-		body = appendLobbyString(body, member.player.Name)
-		body = append(body, make([]byte, 2*4)...)
-		body = binary.LittleEndian.AppendUint16(body, memberInfoSize)
-		body = append(body, member.info[:]...)
+		body = appendMember(body, s.lobby.members[id])
 	}
 	return body
+}
+
+// appendMember writes one member row: player ID, UTF-16LE name, two zero
+// words, and the member information the player sent when joining.
+func appendMember(body []byte, member *lobbySession) []byte {
+	body = binary.LittleEndian.AppendUint64(body, member.player.ID)
+	body = appendLobbyString(body, member.player.Name)
+	body = append(body, make([]byte, 2*4)...)
+	body = binary.LittleEndian.AppendUint16(body, memberInfoSize)
+	return append(body, member.info[:]...)
 }
 
 func appendLobbyString(body []byte, value string) []byte {

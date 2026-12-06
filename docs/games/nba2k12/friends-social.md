@@ -42,7 +42,7 @@ the IPv4 endpoint from the reply and starts its direct UDP handshake.
 Action `5` cancels an invitation when it names a recipient. The zero-target
 form handles matchmaking cleanup.
 
-Generic presence flags arrive in `0x08` (`u32 flags`) and status data in `0x09` (`u16 size`, bytes), written by `0x001eb6d8`. `0x001ea618` sets flag `1` through `0x001f11e8` after successful login. The MVP can derive the online bit from authenticated sessions and push it before exposing other presence bits or status data. The eight-byte `0x35` seen on lobby entry comes from `0x001ed5f8` and has no registered completion callback. It is not needed to load the friend roster.
+Generic presence flags arrive in `0x08` (`u32 flags`) and status data in `0x09` (`u16 size`, bytes), written by `0x001eb6d8`. `0x001ea618` sets flag `1` through `0x001f11e8` after successful login. Match setup at `0x00190650` sets flag `2` and `0x00190a68` clears it; the server counts it for the menu's **Playing** total ([player counts](network-flow.md#online-menu-player-counts)). Flag `8` follows the local voice check `0x001975c8`. The MVP can derive the online bit from authenticated sessions and push it before exposing other presence bits or status data. The eight-byte `0x35` seen on lobby entry comes from `0x001ed5f8` and has no registered completion callback. It is not needed to load the friend roster.
 
 ## Server behavior
 

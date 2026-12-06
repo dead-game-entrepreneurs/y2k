@@ -96,8 +96,9 @@ validated together.
 
 The initial request builder at `0x001e9c08` includes protocol constant
 `0x20040615`, NUL-terminated account fields, and two client-context words.
-The title profile reads the greeting key and password salt from the known retail
-ELF. The control stream uses independent send and receive states initialized by
+The greeting key (`0x00916792`) and password salt (`0x009166fc`) are UTF-16
+strings in the retail ELF: `12345678901234567890123456789012` and `NETMARE2`.
+The control stream uses independent send and receive states initialized by
 `0x001e9a68`. The client decrypts its password challenge at `0x001e97d0` using a
 native-word SHA-1 variant and replies with the MD5 of the clear challenge
 (`0x001f32c0`). Native execution with synthetic values supplied the fixtures for
@@ -150,6 +151,32 @@ rows for fresh accounts. The match path at `0x00190e78` builds an `0x51`
 update with scope 11 and bytes for the packed history. The server stores that
 snapshot separately from corroborated ranked results.
 
+## Online menu player counts
+
+The online main menu draws **Online: %d** and **Playing: %d** at `0x0016aaa8`
+from the words at `0x0098aaac` and `0x0098aab0`. `0x00197438` requests them
+with `0x0c` from the online menu entry at `0x00170ca8`, so the client asks
+each time it reaches that menu: after login, after a match and after leaving
+a lobby. Nothing polls them on a timer.
+
+| Request and reply | Little-endian body |
+| --- | --- |
+| `0x0c → 0x8c` | A 16-bit row count, then 10-byte rows: `u8 type`, `u8 counter`, `u32 titleID`, `u32 value`. The client sends two rows of type 1 with counter 0 (online) and 1 (playing), its title ID `21950` and a zero value. The reply echoes the rows with the count in the value word. |
+
+`0x001ebd10` decodes `0x8c` and calls the callback at `0x001917e0` for each
+row and then once with no row. The callback stores the value when the type
+is 1: counter 0 into **Online** and counter 1 into **Playing**. The callback
+stays installed in slot `0x24` of the table at `0x009b1248`, so the server
+pushes a new `0x8c` whenever either count changes and the open menu updates
+in place.
+
+The adapter counts each logged-in player as online. A player is playing while
+their last `0x08` presence word has bit `0x2` set. Match setup at
+`0x00190650` sets that bit and `0x00190a68` clears it. Bit `0x1` is the
+online flag set after login. Bit `0x8` follows the local voice check
+`0x001975c8`, which the online frame loop at `0x001932c8` polls; the lobby
+player menu offers **Request Voice Chat** only when that check passes.
+
 ## Lobby browser and membership
 
 The PCSX2 lobby browser sends `0x64` with a four-byte selector of zero.
@@ -163,6 +190,7 @@ from the login-time `0x41` request.
 | `0x60 → 0xe0` | Join sends a 32-bit lobby ID, a UTF-16LE password, and a 16-bit length followed by member information. The open lobby uses an empty password and the client sends 44 bytes of member information. The success reply is the request opcode byte followed by a 32-bit zero. |
 | `0x63 → 0xe3` | Request is the 32-bit lobby ID. Reply starts with a 32-bit row count, followed by an eight-byte player ID, UTF-16LE player name, two 32-bit words, a 16-bit length, and the member data for each player. |
 | `0x61 → 0xe0` | Empty leave request. It completes through the same acknowledgement handler as join. |
+| `0xeb` push | Lobby event, decoded at `0x001ebb90`: a 32-bit event, then for event 0 (joined) one member row in the `0xe3` layout, for event 1 (left) the 64-bit player ID, and for event 2 the player ID, a 16-bit length and new member data. The lobby screen installs the join, leave and update callbacks with its `0x63` request at `0x001f0630`. The server sends events 0 and 1 to the other members. `0xe6`, `0xe7`, `0xe8` and `0xea` have empty handlers. |
 | `0x65 → 0xe5` | A public chat send has 16-bit route and delivery words (0 and 1), 32-bit message kind (1), lobby ID, and recipient count (0), then a 16-bit byte length and UTF-16LE text. Delivery contains the route, kind, sender ID, UTF-16LE sender name, a 32-bit metadata word, and the length and text. Each member receives the broadcast, including the sender. |
 
 Strings in the table include a UTF-16LE NUL terminator. The title adapter
@@ -248,7 +276,7 @@ must implement peer introduction before considering a relay fallback.
 | Find a match | `0x30 → 0xb0` advertises. `0x33 → 0xb3` returns candidates. `0x06` sends the host an introduction, and `0x86` completes the searcher’s control request. | UDP `23658` probes measure reachability and latency. The game selects a reachable candidate and exchanges its opening peer handshake. |
 | Enter gameplay | Each client sends `0x31` to withdraw its advertisement. The next `0x40` subtype 5 clears its search state. | `0x001ed520` supplies a null completion callback for this `0x40` call. |
 | Register gameplay | `0x53` sends the match ID, a duration field, and the local participant. `0x55` subtype 2 sends corresponding match and participant data with a UTF-16LE name. | `0x001962e8` sends both at entry to state 4 in `0x001943f8`. Neither blocks gameplay. |
-| Play | `0x7e → 0xfe` keeps the TCP session open. `0x08` and `0x09` update status without a reply. | `0x00190170` handles peer datagrams, including session state, gameplay, and teardown. The LAN server trace contains TCP control messages. |
+| Play | `0x7e → 0xfe` keeps the TCP session open. `0x08` and `0x09` update status without a reply. `0x08` bit `0x2` marks a player in a match. | `0x00190170` handles peer datagrams, including session state, gameplay, and teardown. The LAN server trace contains TCP control messages. |
 | End a match or disconnect | `0x54 → 0xd4` clears the unregister callback. `0x55` subtype 3 → `0x56` subtype 3 completes match reporting. | `0x00483108` submits a report on both completion and interruption. The interrupted LAN match produced a 20-byte `0x54` and a 42-byte `0x55` from each client. It had no `0x51` record update. |
 | Send V.I.P. profile | `0x4a → 0xca` accepts one full profile. On subsequent login `0x4c → 0xcc` retrieves the saved copy in chunks. | `0x00190a68` can invoke `0x001a8a60` during teardown, which sends profile data via `0x001f0458`. |
 

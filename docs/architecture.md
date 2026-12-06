@@ -13,9 +13,8 @@ store.
 
 1. `cmd/y2k` registers each adapter's `game.Definition` and calls
    `app.LoadConfig`. The `-game` flag or `Y2K_GAME` picks one.
-2. The adapter's `LoadMaterial` reads the retail executable, checks its
-   SHA-256 and derives the greeting key and password salt. No key material is
-   stored in the repository.
+2. The adapter's definition carries the title's greeting key and password
+   salt, which are fixed strings in the retail client.
 3. `internal/app` accepts TCP connections on the title's stock port (3659 for
    NBA 2K12), sends the greeting and runs the shared login in
    `internal/protocol/vc`.

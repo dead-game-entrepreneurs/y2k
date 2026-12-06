@@ -12,10 +12,12 @@ import (
 )
 
 const (
-	friendOnline      = 1
-	friendOutgoing    = 0x100000
-	friendIncoming    = 0x200000
-	offerLifetime     = 90 * time.Second
+	friendOnline   = 1
+	friendOutgoing = 0x100000
+	friendIncoming = 0x200000
+	// A voice request waits in the recipient's request list until they open it,
+	// and the sender's "End Voice Chat" revokes it, so keep it for a while.
+	offerLifetime     = 10 * time.Minute
 	gameOfferLifetime = 5 * time.Minute
 )
 
@@ -416,23 +418,28 @@ func (s *lobbySession) voiceInvitation(ctx context.Context, payload []byte) [][]
 		return [][]byte{}
 	}
 	offer := socialOffer{from: s, to: peer, route: route, voice: true}
+	delivered := true
 	switch kind {
 	case 6:
-		if !lobby.addOffer(offer, 0) {
-			return [][]byte{}
-		}
+		delivered = lobby.addOffer(offer, 0)
 	case 7, 8:
-		if _, ok := lobby.takeOffer(socialOffer{from: peer, to: s, route: route, voice: true}); !ok {
-			return [][]byte{}
+		_, delivered = lobby.takeOffer(socialOffer{from: peer, to: s, route: route, voice: true})
+		if delivered && kind == 7 && lobby.relayed(s, peer) {
+			lobby.relay.prefer(s, peer)
 		}
 	case 9:
-		if _, ok := lobby.takeOffer(offer); !ok {
-			return [][]byte{}
-		}
+		_, delivered = lobby.takeOffer(offer)
+	}
+	slog.InfoContext(ctx, "voice signal", "from", s.player.ID, "to", target, "route", route,
+		"kind", voiceKinds[kind], "delivered", delivered)
+	if !delivered {
+		return [][]byte{}
 	}
 	peer.notify(vc.Frame{Opcode: 0xe5, Payload: encodeSocialDelivery(s.player, route, kind, data)})
 	return [][]byte{}
 }
+
+var voiceKinds = map[uint32]string{6: "request", 7: "accept", 8: "decline", 9: "revoke"}
 
 func encodeSocialDelivery(player vc.Player, route uint16, kind uint32, data []byte) []byte {
 	body := binary.LittleEndian.AppendUint16(nil, route)

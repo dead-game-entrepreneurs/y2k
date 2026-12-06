@@ -42,5 +42,6 @@ logger's memory reader.
 ## Game files
 
 This repository contains no disc images, executables, decompiler exports,
-packet captures or player data. The server reads the retail executable from
-your own disc at startup to derive the login key material.
+packet captures or player data. The server's login constants (a greeting key
+and password salt, both placeholder strings in the retail client) are written
+in `internal/games/nba2k12`.

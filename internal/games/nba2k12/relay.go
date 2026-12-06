@@ -15,10 +15,20 @@ const (
 	// The title sends to a peer's IPv4 at this fixed port (0x00196bf0,
 	// 0x001f6878), so the relay must listen on it.
 	relayPort = 23658
-	// A pairing with no forwarded traffic for this long is removed.
+	// A link with no forwarded traffic for this long is removed.
 	relayIdle        = 60 * time.Second
 	relaySweep       = 15 * time.Second
 	relayMaxDatagram = 2048
+	// Limits that keep one client or a flood of introductions from exhausting
+	// the relay. Gameplay sends about 60 datagrams a second and voice about 17.
+	relayMaxPlayers        = 4096
+	relayMaxLinksPerPlayer = 16
+	relayRate              = 400.0 // datagrams per second per endpoint
+	relayBurst             = 800.0
+	relayStatsEvery        = 5 * time.Minute
+	// A new introduction releases a selection that has been quiet this long,
+	// so a player who finished one match can be routed to the next opponent.
+	relayReselect = 5 * time.Second
 	// 0x001f7210 prefixes every datagram with a four-byte header. Bit 31
 	// marks a header-only acknowledgement.
 	datagramHeaderSize = 4
@@ -59,50 +69,93 @@ type relayConfig struct {
 	CaptureDir string
 }
 
-// gameRelay forwards native peer UDP between two introduced players. In
-// forced mode every peer address the server hands out is the relay's IPv4,
-// so both clients send their stock datagrams here and never to each other.
+// gameRelay forwards native peer UDP between introduced players. Every peer
+// address the server hands a relayed player is the relay's IPv4, so the
+// client sends all of its peer datagrams here on the title's fixed port.
+//
+// A player can hold several links at once: a Quick Match searcher probes
+// every candidate it was introduced to, and lobby members are introduced to
+// each other. Probes name the target's armed ID and route by it. Nothing
+// else carries a target, so the rest follows the player's selected link: the
+// one the server locked when it knew the pair (an accepted challenge, a
+// private match or voice chat), the one gameplay already runs on, or the one
+// candidate whose probes the relay answers, which is the one the client can
+// pick.
 type gameRelay struct {
 	public [4]byte
 	conn   *net.UDPConn
 	log    *slog.Logger
 	config relayConfig
 
-	mu     sync.Mutex
-	pairs  map[uint64]*relayPair
-	routes map[netip.AddrPort]uint64
+	mu      sync.Mutex
+	ends    map[uint64]*relayEnd
+	links   map[[2]uint64]*relayLink
+	routes  map[netip.AddrPort]uint64
+	stats   relayStats
+	statsAt time.Time
 }
 
 type relayEnd struct {
 	player uint64
 	ip     netip.Addr     // authenticated TCP peer address
 	addr   netip.AddrPort // learned UDP source, once proven
-	sent   uint64
 	// arms are the IDs the client's probe responder may be armed with: its
 	// Quick Match advertisement and its lobby probe ID from 0x35.
 	arms [2]uint64
 	// rtt is the smallest measured UDP round trip to the relay, or zero.
-	rtt time.Duration
+	rtt   time.Duration
+	links []*relayLink // in introduction order
+	// locked carries this player's data. candidate is the only link whose
+	// probes the relay answers until a link locks.
+	locked, candidate *relayLink
+	tokens            float64
+	refill            time.Time
 }
 
-type relayPair struct {
-	ends  [2]relayEnd
-	last  time.Time
-	match *syncTracker
+type relayLink struct {
+	players [2]uint64
+	sent    [2]uint64
+	last    time.Time
+	active  bool // non-probe data has crossed it
+	match   *syncTracker
 }
 
-func (p *relayPair) end(player uint64) (*relayEnd, *relayEnd) {
-	if p.ends[0].player == player {
-		return &p.ends[0], &p.ends[1]
+type relayStats struct {
+	forwarded, answered, unknown, limited, unrouted uint64
+}
+
+func linkKey(a, b uint64) [2]uint64 {
+	if a < b {
+		return [2]uint64{a, b}
 	}
-	return &p.ends[1], &p.ends[0]
+	return [2]uint64{b, a}
 }
 
-func (p *relayPair) side(player uint64) int {
-	if p.ends[0].player == player {
+func (l *relayLink) side(player uint64) int {
+	if l.players[0] == player {
 		return 0
 	}
 	return 1
+}
+
+func (l *relayLink) other(player uint64) uint64 { return l.players[1-l.side(player)] }
+
+func (e *relayEnd) armed(id uint64) bool {
+	return id != 0 && (e.arms[0] == id || e.arms[1] == id)
+}
+
+// allow spends one datagram from the endpoint's token bucket.
+func (e *relayEnd) allow(now time.Time) bool {
+	if e.refill.IsZero() {
+		e.tokens, e.refill = relayBurst, now
+	}
+	e.tokens = min(relayBurst, e.tokens+now.Sub(e.refill).Seconds()*relayRate)
+	e.refill = now
+	if e.tokens < 1 {
+		return false
+	}
+	e.tokens--
+	return true
 }
 
 // relayDatagram is one datagram the relay sends.
@@ -114,7 +167,8 @@ type relayDatagram struct {
 func newGameRelay(public netip.Addr, log *slog.Logger, config relayConfig) *gameRelay {
 	return &gameRelay{
 		public: public.As4(), log: log, config: config,
-		pairs:  make(map[uint64]*relayPair),
+		ends:   make(map[uint64]*relayEnd),
+		links:  make(map[[2]uint64]*relayLink),
 		routes: make(map[netip.AddrPort]uint64),
 	}
 }
@@ -166,76 +220,218 @@ func (r *gameRelay) serve(ctx context.Context) error {
 	}
 }
 
-// pair replaces any pairing either player had. It runs at each introduction
-// while the lobby lock is held.
-func (r *gameRelay) pair(a, b *lobbySession) {
-	if a == b || !a.peerIP.Is4() || !b.peerIP.Is4() {
+// pair links two introduced players. Earlier links of either player stay.
+// It runs while the lobby lock is held.
+func (r *gameRelay) pair(a, b *lobbySession) { r.link(a, b, false) }
+
+// prefer links two players and selects the link for both, for pairs the
+// server already knows will play or talk.
+func (r *gameRelay) prefer(a, b *lobbySession) { r.link(a, b, true) }
+
+func (r *gameRelay) link(a, b *lobbySession, lock bool) {
+	if a == b || a.player.ID == b.player.ID || !a.peerIP.Is4() || !b.peerIP.Is4() {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if existing := r.pairs[a.player.ID]; existing != nil && existing == r.pairs[b.player.ID] {
-		existing.last = time.Now()
-		for _, s := range []*lobbySession{a, b} {
-			end, _ := existing.end(s.player.ID)
-			end.arms = [2]uint64{s.matchID, s.probeID}
-		}
+	now := time.Now()
+	ea, eb := r.endLocked(a), r.endLocked(b)
+	if ea == nil || eb == nil {
+		r.log.Warn("relay full", "players", len(r.ends))
 		return
 	}
-	r.removeLocked(a.player.ID, "replaced")
-	r.removeLocked(b.player.ID, "replaced")
-	p := &relayPair{
-		ends: [2]relayEnd{
-			{player: a.player.ID, ip: a.peerIP, arms: [2]uint64{a.matchID, a.probeID}},
-			{player: b.player.ID, ip: b.peerIP, arms: [2]uint64{b.matchID, b.probeID}},
-		},
-		last: time.Now(),
+	key := linkKey(a.player.ID, b.player.ID)
+	l := r.links[key]
+	if l == nil {
+		l = &relayLink{players: [2]uint64{a.player.ID, b.player.ID}}
+		r.links[key] = l
+		r.addLinkLocked(ea, l)
+		r.addLinkLocked(eb, l)
+		r.log.Info("relay link", "players", []uint64{a.player.ID, b.player.ID}, "locked", lock)
 	}
-	r.pairs[a.player.ID], r.pairs[b.player.ID] = p, p
-	r.log.Info("relay pair", "players", []uint64{a.player.ID, b.player.ID})
+	for _, e := range []*relayEnd{ea, eb} {
+		if e.locked != nil && e.locked != l && now.Sub(e.locked.last) > relayReselect {
+			e.locked = nil
+		}
+		if e.candidate != nil && e.candidate != l && now.Sub(e.candidate.last) > relayReselect {
+			e.candidate = nil
+		}
+	}
+	l.last = now
+	if lock {
+		ea.locked, eb.locked = l, l
+	}
 }
 
-func (r *gameRelay) removeLocked(player uint64, reason string) {
-	p := r.pairs[player]
-	if p == nil {
+// endLocked returns the player's relay end, creating it within the player
+// limit, and refreshes what the session knows about it.
+func (r *gameRelay) endLocked(s *lobbySession) *relayEnd {
+	e := r.ends[s.player.ID]
+	if e == nil {
+		if len(r.ends) >= relayMaxPlayers {
+			return nil
+		}
+		e = &relayEnd{player: s.player.ID}
+		r.ends[s.player.ID] = e
+	}
+	if e.ip != s.peerIP {
+		r.forgetAddrLocked(e)
+		e.ip = s.peerIP
+	}
+	e.arms = [2]uint64{s.matchID, s.probeID}
+	return e
+}
+
+func (r *gameRelay) addLinkLocked(e *relayEnd, l *relayLink) {
+	if len(e.links) >= relayMaxLinksPerPlayer {
+		for _, old := range e.links {
+			if old != e.locked && !old.active {
+				r.removeLinkLocked(old, "link limit")
+				break
+			}
+		}
+		if len(e.links) >= relayMaxLinksPerPlayer {
+			r.removeLinkLocked(e.links[0], "link limit")
+		}
+	}
+	e.links = append(e.links, l)
+}
+
+func (r *gameRelay) forgetAddrLocked(e *relayEnd) {
+	if e.addr.IsValid() && r.routes[e.addr] == e.player {
+		delete(r.routes, e.addr)
+	}
+	e.addr = netip.AddrPort{}
+}
+
+func (r *gameRelay) removeLinkLocked(l *relayLink, reason string) {
+	if r.links[linkKey(l.players[0], l.players[1])] != l {
 		return
 	}
-	for _, end := range p.ends {
-		if r.pairs[end.player] == p {
-			delete(r.pairs, end.player)
+	delete(r.links, linkKey(l.players[0], l.players[1]))
+	for _, player := range l.players {
+		e := r.ends[player]
+		if e == nil {
+			continue
 		}
-		if end.addr.IsValid() && r.routes[end.addr] == end.player {
-			delete(r.routes, end.addr)
+		for i, link := range e.links {
+			if link == l {
+				e.links = append(e.links[:i], e.links[i+1:]...)
+				break
+			}
+		}
+		if e.locked == l {
+			e.locked = nil
+		}
+		if e.candidate == l {
+			e.candidate = nil
+		}
+		if len(e.links) == 0 {
+			r.forgetAddrLocked(e)
+			delete(r.ends, player)
 		}
 	}
-	if p.match != nil {
-		p.match.finish(r.log, reason)
-		p.match = nil
+	if l.match != nil {
+		l.match.finish(r.log, reason)
+		l.match = nil
 	}
-	r.log.Info("relay pair closed", "players", []uint64{p.ends[0].player, p.ends[1].player},
-		"reason", reason, "datagrams", []uint64{p.ends[0].sent, p.ends[1].sent},
-		"udp_rtt", []string{p.ends[0].rtt.String(), p.ends[1].rtt.String()})
+	if l.active || reason != "idle" {
+		r.log.Info("relay link closed", "players", l.players[:], "reason", reason, "datagrams", l.sent[:])
+	}
+}
+
+// release drops every link of a player who disconnected.
+func (r *gameRelay) release(player uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e := r.ends[player]; e != nil {
+		for len(e.links) > 0 {
+			r.removeLinkLocked(e.links[0], "disconnect")
+		}
+	}
 }
 
 func (r *gameRelay) sweep(now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for player, p := range r.pairs {
-		if now.Sub(p.last) > relayIdle {
-			r.removeLocked(player, "idle")
-		} else if p.match != nil && now.Sub(p.match.last) > matchGap {
-			p.match.finish(r.log, "input stopped")
-			p.match = nil
+	for _, l := range r.links {
+		if now.Sub(l.last) > relayIdle {
+			r.removeLinkLocked(l, "idle")
+		} else if l.match != nil && now.Sub(l.match.last) > matchGap {
+			l.match.finish(r.log, "input stopped")
+			l.match = nil
 		}
+	}
+	if now.Sub(r.statsAt) >= relayStatsEvery {
+		if r.stats != (relayStats{}) {
+			active := 0
+			for _, l := range r.links {
+				if l.active {
+					active++
+				}
+			}
+			r.log.Info("relay stats", "players", len(r.ends), "links", len(r.links), "active", active,
+				"forwarded", r.stats.forwarded, "probes_answered", r.stats.answered,
+				"dropped_unknown", r.stats.unknown, "dropped_rate", r.stats.limited,
+				"dropped_unrouted", r.stats.unrouted)
+		}
+		r.stats, r.statsAt = relayStats{}, now
 	}
 }
 
 func (r *gameRelay) closeAll() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for player := range r.pairs {
-		r.removeLocked(player, "shutdown")
+	for _, l := range r.links {
+		r.removeLinkLocked(l, "shutdown")
 	}
+}
+
+// selectedLocked is the link that carries the player's non-probe datagrams.
+func (r *gameRelay) selectedLocked(e *relayEnd) *relayLink {
+	if e.locked != nil {
+		return e.locked
+	}
+	if e.candidate != nil {
+		return e.candidate
+	}
+	for _, l := range e.links {
+		if peer := r.ends[l.other(e.player)]; peer != nil && peer.addr.IsValid() {
+			return l
+		}
+	}
+	return nil
+}
+
+// probeLinkLocked picks the link a kind 1 probe for target belongs to, or nil
+// when the relay should not answer it. Only one candidate is answered before
+// a link locks, so the client can only pick the link data will follow.
+func (r *gameRelay) probeLinkLocked(e *relayEnd, target uint64) *relayLink {
+	var named *relayLink
+	for _, l := range e.links {
+		if peer := r.ends[l.other(e.player)]; peer != nil && peer.addr.IsValid() && peer.armed(target) {
+			named = l
+			break
+		}
+	}
+	chosen := e.locked
+	if chosen == nil {
+		chosen = e.candidate
+	}
+	switch {
+	case chosen != nil && named != nil && named != chosen:
+		return nil
+	case chosen != nil:
+		return chosen
+	case named != nil:
+		e.candidate = named
+		return named
+	}
+	if l := r.selectedLocked(e); l != nil {
+		e.candidate = l
+		return l
+	}
+	return nil
 }
 
 // measureProbes asks a newly proven endpoint's own probe responder to echo a
@@ -282,32 +478,29 @@ func (r *gameRelay) route(data []byte, src netip.AddrPort, now time.Time) []rela
 	if len(data) >= datagramSenderEnd &&
 		binary.LittleEndian.Uint32(data)&datagramAck == 0 && data[datagramHeaderSize] != datagramInputKind {
 		sender := binary.LittleEndian.Uint64(data[datagramHeaderSize+1:])
-		if p := r.pairs[sender]; p != nil {
-			if end, _ := p.end(sender); end.ip == src.Addr() && end.addr != src {
-				if end.addr.IsValid() && r.routes[end.addr] == sender {
-					delete(r.routes, end.addr)
-				}
-				end.addr = src
-				r.routes[src] = sender
-				player, known = sender, true
-				r.log.Info("relay endpoint", "player", sender, "addr", src)
-				out = append(out, measureProbes(end, now)...)
-			}
+		if e := r.ends[sender]; e != nil && e.ip == src.Addr() && e.addr != src {
+			r.forgetAddrLocked(e)
+			e.addr = src
+			r.routes[src] = sender
+			player, known = sender, true
+			r.log.Info("relay endpoint", "player", sender, "addr", src)
+			out = append(out, measureProbes(e, now)...)
 		}
 	}
 	if !known {
+		r.stats.unknown++
 		return out
 	}
-	p := r.pairs[player]
-	if p == nil {
+	from := r.ends[player]
+	if from == nil || from.addr != src {
 		delete(r.routes, src)
+		r.stats.unknown++
 		return out
 	}
-	from, to := p.end(player)
-	if from.addr != src {
+	if !from.allow(now) {
+		r.stats.limited++
 		return out
 	}
-	p.last = now
 	if isProbe(data, probeResponse) {
 		if stamp := binary.LittleEndian.Uint64(data[probeStampOffset:]); stamp&^measureMask == measureTag {
 			elapsed := (uint64(now.UnixMicro()) - stamp) & measureMask
@@ -320,31 +513,53 @@ func (r *gameRelay) route(data []byte, src netip.AddrPort, now time.Time) []rela
 			return out
 		}
 	}
-	if !to.addr.IsValid() {
-		return out
-	}
 	if isProbe(data, probeRequest) {
+		l := r.probeLinkLocked(from, binary.LittleEndian.Uint64(data[probeEchoOffset:]))
+		if l == nil {
+			r.stats.unrouted++
+			return out
+		}
+		l.last = now
 		reply := binary.LittleEndian.AppendUint32(make([]byte, 0, probeFrameSize), probeHeader)
 		reply = append(reply, probeResponse)
-		reply = binary.LittleEndian.AppendUint64(reply, to.player)
+		reply = binary.LittleEndian.AppendUint64(reply, l.other(player))
 		reply = append(reply, data[probeEchoOffset:]...)
 		// A zero timestamp marks a punch without a latency sample.
 		if stamp := binary.LittleEndian.Uint64(reply[probeStampOffset:]); stamp != 0 && from.rtt > 0 {
 			credit := uint64(float64(from.rtt.Milliseconds()) * probeCredit)
 			binary.LittleEndian.PutUint64(reply[probeStampOffset:], stamp+credit*ticksPerMillisecond)
 		}
+		r.stats.answered++
 		return append(out, relayDatagram{src, reply})
 	}
+	l := r.selectedLocked(from)
+	if l == nil {
+		r.stats.unrouted++
+		return out
+	}
+	to := r.ends[l.other(player)]
+	if to == nil || !to.addr.IsValid() || (to.locked != nil && to.locked != l) {
+		// The receiver plays or talks with someone else: a candidate the
+		// client did not pick must not reach it.
+		r.stats.unrouted++
+		return out
+	}
+	l.last = now
+	ack := binary.LittleEndian.Uint32(data)&datagramAck != 0
+	if !ack && !l.active && len(data) > datagramHeaderSize && !isProbe(data, probeResponse) {
+		l.active = true
+		from.locked, to.locked = l, l
+		r.log.Info("relay link active", "players", l.players[:])
+	}
 	payload := data
-	if len(data) > datagramHeaderSize && data[datagramHeaderSize] == datagramInputKind &&
-		binary.LittleEndian.Uint32(data)&datagramAck == 0 {
-		if p.match == nil || now.Sub(p.match.last) > matchGap {
-			if p.match != nil {
-				p.match.finish(r.log, "new match")
+	if len(data) > datagramHeaderSize && data[datagramHeaderSize] == datagramInputKind && !ack {
+		if l.match == nil || now.Sub(l.match.last) > matchGap {
+			if l.match != nil {
+				l.match.finish(r.log, "new match")
 			}
-			p.match = newSyncTracker(r.log, r.config.CaptureDir, [2]uint64{p.ends[0].player, p.ends[1].player}, now)
+			l.match = newSyncTracker(r.log, r.config.CaptureDir, l.players, now)
 		}
-		markers := p.match.observe(p.side(player), data, now)
+		markers := l.match.observe(l.side(player), data, now)
 		if r.config.MaskSync && len(markers) > 0 {
 			payload = append([]byte(nil), data...)
 			for _, offset := range markers {
@@ -352,9 +567,10 @@ func (r *gameRelay) route(data []byte, src netip.AddrPort, now time.Time) []rela
 			}
 		}
 	}
-	if p.match != nil {
-		p.match.capture(player, data, now)
+	if l.match != nil {
+		l.match.capture(player, data, now)
 	}
-	from.sent++
+	l.sent[l.side(player)]++
+	r.stats.forwarded++
 	return append(out, relayDatagram{to.addr, payload})
 }

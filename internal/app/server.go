@@ -3,6 +3,7 @@ package app
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -44,7 +45,7 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 	if cfg.RelayIP.IsValid() {
 		serveRelay, err := cfg.Game.OpenRelay(game.RelayConfig{
 			Bind: cfg.Listen.Addr(), Public: cfg.RelayIP, MaskSync: cfg.RelayMaskSync,
-			CaptureDir: cfg.RelayCaptureDir, Log: log,
+			CaptureDir: cfg.RelayCaptureDir, Adaptive: cfg.RelayAdaptive, Log: log,
 		})
 		if err != nil {
 			return fmt.Errorf("open relay: %w", err)
@@ -158,6 +159,18 @@ func session(ctx context.Context, conn net.Conn, cfg Config, accounts vc.Account
 		peerIP = peer.AddrPort().Addr().Unmap()
 	}
 	var titleSession game.Session
+	openSession := func(player vc.Player) game.Session {
+		if titleSession == nil {
+			endpoint := game.Endpoint{Public: peerIP, LAN: login.LocalIP()}
+			titleSession = cfg.Game.OpenSession(player, endpoint, notify, services)
+		}
+		return titleSession
+	}
+	defer func() {
+		if titleSession != nil {
+			titleSession.Close()
+		}
+	}()
 	for {
 		player, authenticated := login.Player()
 		timeout := loginTimeout
@@ -197,16 +210,17 @@ func session(ctx context.Context, conn net.Conn, cfg Config, accounts vc.Account
 			return nil
 		case frame.Opcode == 0x7e && len(frame.Payload) == 0:
 			bodies = [][]byte{nil} // 0xfe keepalive acknowledgement
-		case frame.Opcode == 0x08 || frame.Opcode == 0x09:
+		case frame.Opcode == 0x08:
+			// u32 presence flags, sent without a reply
+			if presence, ok := openSession(player).(game.PresenceSession); ok && len(frame.Payload) == 4 {
+				presence.Presence(binary.LittleEndian.Uint32(frame.Payload))
+			}
+			continue
+		case frame.Opcode == 0x09:
 			continue
 		default:
-			if titleSession == nil {
-				endpoint := game.Endpoint{Public: peerIP, LAN: login.LocalIP()}
-				titleSession = cfg.Game.OpenSession(player, endpoint, notify, services)
-				defer titleSession.Close()
-			}
 			requestCtx, cancel := context.WithTimeout(ctx, accountTimeout)
-			bodies = titleSession.Replies(requestCtx, frame)
+			bodies = openSession(player).Replies(requestCtx, frame)
 			cancel()
 			if bodies == nil {
 				log.Info("unsupported opcode", "opcode", fmt.Sprintf("0x%02x", frame.Opcode))

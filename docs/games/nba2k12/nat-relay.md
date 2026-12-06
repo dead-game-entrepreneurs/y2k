@@ -24,9 +24,20 @@ address) wherever it would give a peer address: Quick Match `0xb3` rows, `0x06`
 host notices, private match rows and lobby `0xb6` records. Both clients then
 send their stock datagrams to the relay.
 
-- Each introduction pairs the two players: a Quick Match `0x06`, a private
-  match search, a lobby probe or an accepted challenge. A new introduction
-  replaces any earlier pairing for either player.
+- Each introduction links the two players: a Quick Match `0x06`, a private
+  match search, a lobby probe or an accepted challenge. A player can hold up
+  to 16 links, so a searcher can probe every candidate and lobby members can
+  be introduced to each other. Separate pairs play side by side.
+- Every peer address a relayed client holds is the same relay IPv4, and only
+  probes name their target (the armed ID in kind 1). Kind 0 handshakes, kind 7
+  session data, kind 8 voice, kind 4 input and acknowledgements follow the
+  player's selected link: the one the server locked (an accepted challenge, a
+  private match search or an accepted voice request), the one non-probe data
+  already crossed, or otherwise the one candidate whose probes the relay
+  answers. Answering a single candidate means the client can only pick the
+  link its data will follow. Data for a player locked to another link is
+  dropped, so a candidate the client did not pick cannot reach it. A new
+  introduction releases a selection that has been quiet for 5 seconds.
 - `0x00190170` reads a `u64` sender player ID after the kind byte for every kind
   except gameplay input (kind 4). The relay accepts a source address for a
   player only when that ID belongs to a current pairing and the source IPv4
@@ -50,7 +61,11 @@ send their stock datagrams to the relay.
   nothing is credited before a measurement. An earlier version used the TCP
   round trip, which read 601 ms for a PS2 whose ping was 221 ms and pushed the
   timestamp past the reply.
-- A pairing with no forwarded datagram for 60 seconds is removed.
+- A link with no forwarded datagram for 60 seconds is removed, and a
+  disconnect removes the player's links at once. Each endpoint may send 400
+  datagrams a second (burst 800); gameplay uses about 60 and voice about 17.
+  The relay tracks at most 4,096 players and logs `relay stats` every five
+  minutes with forwarded, answered and dropped counts.
 - The relay parses kind 4 input the way `0x00130738` does: the first frame's
   low seven bits, then records of `5 + 6 × max(1, popcount(pad mask))` bytes
   plus a timing byte when bit 5 is set. It pairs both players' markers by
@@ -66,10 +81,33 @@ send their stock datagrams to the relay.
   logs `relay pair`, `relay endpoint` and `relay pair closed` with datagram
   counts.
 
-The relay supports one pairing per player at a time, so a searcher probing
-several Quick Match candidates through it reaches only the last one
-introduced. It does not yet issue its own nonce challenge before trusting a
-source, and it has no rate limits. In-game testing is pending.
+A source is trusted when its datagram carries a linked player's ID and comes
+from that player's authenticated TCP address; the relay does not issue its
+own nonce challenge. One relay IPv4 cannot give a client two gameplay peers at
+once, because the client sees every relayed peer at the same address.
+
+## Adaptive relay (implemented)
+
+`Y2K_RELAY=adaptive` introduces players with each other's own addresses and
+relays a pair only after a direct attempt fails:
+
+- Players behind one public address get each other's LAN address when both
+  reported distinct private LAN addresses at login, as real consoles do.
+  Emulators in sockets mode report the virtual address of their own network
+  (`192.0.2.100` in PCSX2 and ARMSX2), so such pairs are relayed at once
+  instead of relying on the router's hairpin NAT.
+- Quick Match introductions, private match searches and accepted challenges
+  record a direct attempt for both players.
+- If either player searches (`0x33`) or sends a challenge again between 3 and
+  90 seconds later without having set the in-match presence bit (`0x08` bit
+  `0x2`), the attempt failed. The pair is relayed for an hour, and every
+  address the server gives either of them for the other is the relay's.
+- A player who fails with two different opponents is relayed with everyone
+  for an hour.
+- Setting the in-match bit clears the pending attempt.
+
+The first attempt between players whose direct path is blocked fails, and the
+client's next search reaches the opponent through the relay.
 
 ## First relay slice
 
@@ -80,7 +118,7 @@ Use an opt-in forced relay in a test instance, then add adaptive mode after a fu
 3. Reserve one pending or active relay pairing per authenticated session for the first implementation. Require distinct source tuples for the two participants. Once both endpoints are proved, forward each packet from the advertised listener, preserving sender ID, game payload, ACKs, and sequencing. Retain proven pair state when play withdraws both advertisements via `0x31`. Use a bounded postgame drain, idle expiry, and session-generation cleanup. Check source tuple on each datagram. Forward only between the two proved endpoints.
 4. Run two stock clients with direct UDP blocked in an isolated network. Verify both mappings, kind 0 gameplay handshake, selection/team exchange, sustained gameplay and teardown traffic. Then run distinct and shared public IP NAT configurations and verify the direct mode with forwarding disabled. Record success using gameplay packet counts and both clients reaching the court.
 
-## Adaptive experiment after forced relay
+## Adaptive experiment considered before
 
 Offer a direct row followed by a relay row for the same host. Give the relay row a separate temporary advertisement ID scoped to this searcher and host generations, keep its filters identical, and respect the retail 25-row storage limit. `0x001f6658` updates only the first entry for an ID, so duplicating the real advertisement ID cannot make two independently selectable candidates. Keep direct introduction immediate, and delay readiness of the relay row by a short measured direct window. Use the stock match-start frames as confirmation that a pairing moved into play separately from TCP keepalive.
 

@@ -133,6 +133,9 @@ func (s *lobbySession) searchMatches(payload []byte) [][]byte {
 	}
 	mode := binary.LittleEndian.Uint32(payload)
 	limit := binary.LittleEndian.Uint32(payload[4:])
+	if s.lobby.relay != nil {
+		s.lobby.policy.retry(s.player.ID)
+	}
 	fields, ok := decodeMatchAttributes(payload[8:])
 	if !ok {
 		return nil
@@ -234,13 +237,14 @@ func (s *lobbySession) searchPrivateMatch(body []byte, fields []matchAttribute, 
 	body = append(body, match.options...)
 	// The PCSX2 host patch enables the title's existing introduction handler
 	// while waiting for this invite. The guest opens UDP after reading the row.
+	s.lobby.introduced(s, match.host, true)
 	s.notifyMatchHost(match.host, id)
 	return [][]byte{append(body, 0, 0)} // pad attributes to four bytes
 }
 
 // The host checks its own advertisement ID and sends a UDP probe to the guest.
 func (s *lobbySession) notifyMatchHost(host *lobbySession, id uint64) {
-	if s.lobby.relay != nil {
+	if s.lobby.relayed(s, host) {
 		s.lobby.relay.pair(s, host)
 	}
 	notice := binary.LittleEndian.AppendUint64(nil, id)
@@ -290,6 +294,7 @@ func (s *lobbySession) probeMatches(payload []byte) [][]byte {
 			status = 1
 			s.probed = matchProbe{id, time.Now()}
 			s.introduceRanked(candidate.host)
+			s.lobby.introduced(s, candidate.host, false)
 			s.notifyMatchHost(candidate.host, id)
 		}
 		// A zero status marks an unavailable candidate complete in the client.

@@ -99,14 +99,15 @@ func TestRelayRoutesIntroducedPlayers(t *testing.T) {
 		t.Fatal("routed input from an unproven port")
 	}
 
+	// A later introduction adds a link; the pair already playing keeps theirs.
 	other := &lobbySession{player: vc.Player{ID: 3}, peerIP: netip.MustParseAddr("192.0.2.3")}
 	relay.pair(host, other)
-	if _, _, ok := route(handshake(2), guestUDP); ok {
-		t.Fatal("old guest still routed after the host was paired again")
+	if dst, _, ok := route(handshake(2), guestUDP); !ok || dst != hostUDP {
+		t.Fatalf("guest lost its route when the host was introduced again: %v %t", dst, ok)
 	}
 	relay.sweep(now.Add(relayIdle + time.Second))
-	if len(relay.pairs) != 0 || len(relay.routes) != 0 {
-		t.Fatalf("idle sweep left %d pairs and %d routes", len(relay.pairs), len(relay.routes))
+	if len(relay.links) != 0 || len(relay.ends) != 0 || len(relay.routes) != 0 {
+		t.Fatalf("idle sweep left %d links, %d ends and %d routes", len(relay.links), len(relay.ends), len(relay.routes))
 	}
 }
 
@@ -190,7 +191,7 @@ func TestRelayTracksAndMasksSyncMarkers(t *testing.T) {
 		}
 	}
 	relay.route(inputDatagram(126, 5, 6, 9, 8), bUDP, now)
-	match := relay.pairs[1].match
+	match := relay.links[linkKey(1, 2)].match
 	if match.compared != 4 || match.mismatched != 1 || match.first != 0 {
 		t.Fatalf("compared %d, mismatched %d, first %d", match.compared, match.mismatched, match.first)
 	}
@@ -281,6 +282,7 @@ func TestRelayForwardsOverUDP(t *testing.T) {
 func TestForcedRelayReplacesPeerAddresses(t *testing.T) {
 	alice, bob := newChallengeLobby(t)
 	alice.lobby.relay = quietRelay("203.0.113.50")
+	alice.lobby.policy = newRelayPolicy(true, alice.lobby.relay.log)
 	ctx := context.Background()
 	got := alice.Replies(ctx, vc.Frame{Opcode: 0x36, Payload: binary.LittleEndian.AppendUint64(nil, 2)})
 	if len(got) != 1 || !bytes.Equal(got[0][12:16], []byte{203, 0, 113, 50}) {
@@ -291,8 +293,8 @@ func TestForcedRelayReplacesPeerAddresses(t *testing.T) {
 	if frames := bob.take(); len(frames) != 1 || !bytes.Equal(frames[0].Payload[8:], []byte{203, 0, 113, 50}) {
 		t.Fatalf("probe notice = %+v, want the relay address", frames)
 	}
-	if p := alice.lobby.relay.pairs[1]; p == nil || p != alice.lobby.relay.pairs[2] {
-		t.Fatal("introduction did not pair the players on the relay")
+	if alice.lobby.relay.links[linkKey(1, 2)] == nil {
+		t.Fatal("introduction did not link the players on the relay")
 	}
 }
 

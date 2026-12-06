@@ -103,19 +103,16 @@ its documentation address.
 
 ## Running the server
 
-You need Docker with Compose on a host supporting Linux host networking, and
-your own NBA 2K12 (USA) disc image. The server reads the retail executable at
-startup to derive the login key material.
+You need Docker with Compose on a host supporting Linux host networking.
 
 ```sh
 git clone https://github.com/dead-game-entrepreneurs/y2k.git
 cd y2k
-tools/extract_disc.sh '/path/to/NBA 2K12 (USA).iso'
 cp .env.example .env
 chmod 600 .env
 ```
 
-`tools/extract_disc.sh` needs `7z`, `readelf` and Python 3. Edit `.env`: set
+Edit `.env`: set
 `Y2K_POSTGRES_PASSWORD` to a new random password and `Y2K_BIND` to the address
 players reach (`0.0.0.0` listens on every interface). Then:
 
@@ -133,7 +130,7 @@ Allow or forward these ports:
 | Port | Purpose |
 | --- | --- |
 | TCP 3659 | Accounts, lobbies, matchmaking, friends and statistics |
-| UDP 23658 | Peer-to-peer gameplay. Without the relay, forward it to each player's console. With `Y2K_RELAY=forced`, open it on the server |
+| UDP 23658 | Peer-to-peer gameplay. Without the relay, forward it to each player's console. With `Y2K_RELAY=forced` or `adaptive`, open it on the server |
 
 ### Settings
 
@@ -142,13 +139,12 @@ Allow or forward these ports:
 | `Y2K_GAME` | `nba2k12` | Adapter to run |
 | `Y2K_BIND` | `127.0.0.1` (example uses `0.0.0.0`) | IPv4 listen address |
 | `Y2K_PORT` | title's stock port (3659) | TCP listen port |
-| `Y2K_ELF` | `disc/nba2k12/SLUS_219.50` | Extracted retail executable |
 | `Y2K_POSTGRES_PASSWORD` | required in Compose | PostgreSQL password |
 | `Y2K_PG_PORT` | `55434` | Loopback PostgreSQL port |
 | `Y2K_DATABASE_URL` | set by Compose | PostgreSQL URI for a standalone binary; use `PGPASSWORD` for the password |
 | `Y2K_TEST_ACCOUNT`, `Y2K_TEST_PASSWORD` | `2KTest`, empty | Optional seeded profile with ID 1 |
 | `Y2K_PEER_ACCOUNT`, `Y2K_PEER_PASSWORD` | empty | Optional second seeded profile with ID 2 |
-| `Y2K_RELAY` | `off` | `forced` sends all match traffic through the server's UDP 23658 relay |
+| `Y2K_RELAY` | `off` | `forced` sends all match traffic through the server's UDP 23658 relay; `adaptive` connects players directly and relays a pair after a direct attempt fails |
 | `Y2K_RELAY_IP` | `Y2K_BIND` | Public IPv4 clients reach the relay on; required when binding `0.0.0.0` |
 | `Y2K_RELAY_SYNC` | `check` | `mask` zeroes relayed sync markers so the game never ends a match on a desync; the relay still logs them |
 | `Y2K_RELAY_CAPTURE_DIR` | empty | Directory for per-match frame and datagram captures; Compose mounts `./captures` at `/captures` |

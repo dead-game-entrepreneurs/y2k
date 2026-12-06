@@ -4,11 +4,8 @@ package nba2k12
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/binary"
-	"fmt"
 	"net/netip"
-	"os"
 	"time"
 	"unicode/utf16"
 
@@ -16,11 +13,18 @@ import (
 	"github.com/dead-game-entrepreneurs/y2k/internal/protocol/vc"
 )
 
+// The retail client's login key material, stored as UTF-16 strings in
+// SLUS_219.50: the greeting key at 0x00916792 and the password salt at
+// 0x009166fc. Both are placeholder text, not secrets.
+var material = game.Material{
+	GreetingKey:  [32]byte([]byte("12345678901234567890123456789012")),
+	PasswordSalt: [8]byte([]byte("NETMARE2")),
+}
+
 const (
-	executableSHA256 = "e9adcd621893add90d1716c9324741049d7de1efc8d90359e4fb4492894d66de"
-	vipSize          = 0x8078
-	chunkSize        = 1024
-	titleID          = 21950
+	vipSize   = 0x8078
+	chunkSize = 1024
+	titleID   = 21950
 )
 
 func Definition() game.Definition {
@@ -28,14 +32,17 @@ func Definition() game.Definition {
 		members: make(map[uint64]*lobbySession),
 		matches: make(map[uint64]matchAdvertisement),
 		online:  make(map[uint64]*lobbySession),
+		players: make(map[uint64]*lobbySession),
 		offers:  make(map[socialOffer]offerState),
 	}
 	return game.Definition{
 		Key: "nba2k12", Hostname: "nba2k9.games.2ksports.com",
 		TitleID: titleID, Version: 0x20040615, Port: 3659,
-		DefaultELF: "disc/nba2k12/SLUS_219.50", LoadMaterial: loadMaterial,
+		Material: material,
 		OpenSession: func(player vc.Player, endpoint game.Endpoint, notify func(vc.Frame), services game.Services) game.Session {
-			return &lobbySession{lobby: &lobby, player: player, peerIP: endpoint.Public, lanIP: endpoint.LAN, notify: notify, services: services}
+			session := &lobbySession{lobby: &lobby, player: player, peerIP: endpoint.Public, lanIP: endpoint.LAN, notify: notify, services: services}
+			lobby.join(session)
+			return session
 		},
 		OpenRelay: func(config game.RelayConfig) (func(context.Context) error, error) {
 			relay := newGameRelay(config.Public, config.Log, relayConfig{MaskSync: config.MaskSync, CaptureDir: config.CaptureDir})
@@ -44,28 +51,10 @@ func Definition() game.Definition {
 				return nil, err
 			}
 			lobby.relay = relay
+			lobby.policy = newRelayPolicy(!config.Adaptive, config.Log)
 			return serve, nil
 		},
 	}
-}
-
-func loadMaterial(path string) (game.Material, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return game.Material{}, err
-	}
-	if fmt.Sprintf("%x", sha256.Sum256(data)) != executableSHA256 {
-		return game.Material{}, fmt.Errorf("%s: expected the US SLUS_219.50 executable", path)
-	}
-	var material game.Material
-	// The file-backed PT_LOAD maps virtual address 0x100000 to file offset 0x1000.
-	for i := range material.GreetingKey {
-		material.GreetingKey[i] = data[0x916792-0xff000+2*i]
-	}
-	for i := range material.PasswordSalt {
-		material.PasswordSalt[i] = data[0x9166fc-0xff000+2*i]
-	}
-	return material, nil
 }
 
 func replies(frame vc.Frame) [][]byte {
@@ -78,7 +67,7 @@ func replies(frame vc.Frame) [][]byte {
 		body = append(bytes.Clone(frame.Payload), "NBA 2K12\x00"...)
 	case 0x48:
 		body = make([]byte, 1)
-	case 0x0c, 0x49, 0x3c, 0x3e:
+	case 0x49, 0x3c, 0x3e:
 		body = make([]byte, 2)
 	case 0x15, 0x1b, 0x4b:
 		body = make([]byte, 4)
