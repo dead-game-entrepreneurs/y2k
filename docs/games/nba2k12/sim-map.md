@@ -237,6 +237,38 @@ logs agreed draw for draw over the last 4,400 frames of the first match.
 | PS2 against PCSX2, frame 2037 | `0x001d7954`, `0x001d7ab0` in `0x001d77b8`; `0x00114638` in `0x00114560` | Subsystems 18 and 19 (state and script timers), confirmed live |
 | Unicorn rounding experiment | Up to three draws in `0x003759d8` | Subsystem 7 (shoe squeaks) |
 | Two PS2s through the relay, relay frame 4780 | Not logged | Unknown. A second full match between the same consoles stayed in step |
+| Float harness, PS2Float against PCSX2 with Chop division, frame 1992 | `0x001d77b8` (through `0x004c6c60`) draws one frame earlier on the PS2 than `0x00114560` | Subsystem 19 (state and script timers) |
+| Float harness, PS2Float against stock PCSX2, frame 2196 | `0x00114638` draws one frame later | Subsystem 19 |
+
+### Float harness
+
+[tools/fpharness](../../../tools/fpharness/README.md) ran the script and
+state timers from a save state of a CPU demo for 5,400 frames, once with
+PS2Float results and once with PCSX2's recompiler results:
+
+| | PS2 | PCSX2, Chop division | PCSX2, default division |
+| --- | --- | --- | --- |
+| Frame time `1.0 / 60` | `0x3c888889` | `0x3c888888` | `0x3c888889` |
+| `dt = 2 × frame time` | `0x3d088888` | `0x3d088888` | `0x3d088889` |
+| Timer fields differing after 300 frames | | 78 of 266 | 68 of 266 |
+| First draw on a different frame | | 1992 (66 s) | 2196 (73 s) |
+
+The PS2's multiplier returns one ULP under the exact `2 × 0x3c888889`, so
+only Chop division happens to produce the PS2's `dt`. The timers still drift,
+because script opcode 1 sets each interval with `1.0 / n`, and division is
+where neither PCSX2 setting matches the PS2. Each later subtraction carries
+the difference. The first moved draw at frame 1992 matches the captured
+desyncs at frames 1987 and 2037, about 66 to 68 seconds into play, and the
+same timer functions.
+
+PCSX2's recompiler already matches the PS2 for addition and subtraction: it
+trims the smaller operand to one guard bit as the hardware does. It differs
+for about 0.1% of multiplications, and for about 18% (nearest) or 38% (chop)
+of divisions and square roots, where the PS2 returns the chop result or one
+ULP above it. The simulation map has 468 `div.s`, 183 `sqrt.s`, 74
+`rsqrt.s` and 3,877 `mul.s` instructions, and about 900 VU0 macro operations,
+so stock PCSX2 cannot stay bit-identical with a PS2 through a full match.
+Two PCSX2 instances with identical settings do stay identical.
 
 Both live suspects in the PCSX2 capture decide when to draw by comparing an
 accumulated float timer with a threshold. The match between [two real
