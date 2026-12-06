@@ -19,6 +19,7 @@
 
 <p align="center">
   <a href="#status">Status</a> ·
+  <a href="#playing-on-an-emulator">Emulator setup</a> ·
   <a href="#dns-redirects">DNS redirects</a> ·
   <a href="#running-the-server">Running the server</a> ·
   <a href="docs/games/nba2k12/network-flow.md">NBA 2K12 notes</a> ·
@@ -31,7 +32,7 @@
 ## Status
 
 **NBA 2K12** (US PS2, `SLUS-219.50`) is an experimental adapter. Testing has
-used two PCSX2 Sockets clients on one LAN, plus harnesses that run the retail
+used PCSX2 and ARMSX2 clients, real PS2s, and harnesses that run the retail
 client's own decoders and callbacks against the server's replies.
 
 | Feature | Status |
@@ -42,33 +43,93 @@ client's own decoders and callbacks against the server's replies.
 | Private matches from a Friends invite | ✅ with the [Friends invite patch](patches/nba2k12/README.md) on the inviting PC |
 | Friends: add by name, accept, block, presence | ✅ two-client tests; retail decoders accept the replies |
 | Friend Messages to signed-out friends | ✅ two-client tests across server restarts |
-| Public lobby, roster and chat | ✅ two players chatted in the hosted lobby |
-| [Lobby challenges](docs/games/nba2k12/lobby-challenges.md) | 🧪 implemented from the retail code; two-client test pending |
-| Postgame reporting, ranked records, 2K Rating and Top Five | 🧪 implemented; retail callbacks tested, a full ranked game pending |
-| Voice request signaling | 🧪 offer and answer tested; peer audio unverified |
-| Full-length matches | ⚠️ matches desync after a few minutes; see below |
-| Forced gameplay relay for players behind strict NAT | 🧪 implemented (`Y2K_RELAY=forced`); in-game test pending |
+| Online menu **Online** and **Playing** counts | ✅ update live in game |
+| Public lobby, roster and chat | ✅ members see each other join and leave |
+| [Lobby challenges](docs/games/nba2k12/lobby-challenges.md) | ✅ two clients played ranked matches from a challenge |
+| Postgame reporting, ranked records, 2K Rating and Top Five | 🧪 ranked matches register and report; record totals not yet checked |
+| Voice chat | 🧪 requests and accepts work, and PCSX2 sends voice to its peer; two-way audio unverified |
+| Full-length matches | ✅ with PS2-accurate float math (see [emulator setup](#playing-on-an-emulator)); stock PCSX2 desyncs |
+| Gameplay relay for players behind strict NAT | ✅ `adaptive` and `forced` modes; relayed ranked matches stayed in sync |
 | News, roster and skin downloads, leagues | Not implemented |
 
-By default, gameplay never passes through the server. After the server
-introduces the players, both consoles run the match in deterministic lockstep
-over UDP **23658**, exchanging only controller input. With
-`Y2K_RELAY=forced`, the server gives every client its own address instead and
-forwards that traffic, for players whose routers block direct UDP. Under PCSX2 the two simulations
-currently drift apart a few minutes in, and the game ends the match with a
-desync. The game has no rollback or state transfer. The
-[lockstep notes](docs/games/nba2k12/lockstep.md) describe the sync check, a
-captured desync and a known float-sensitive RNG path. The
+After the server introduces the players, both consoles run the match in
+deterministic lockstep over UDP **23658**, exchanging only controller input.
+Without the relay, gameplay never passes through the server. With
+`Y2K_RELAY=adaptive`, players connect directly and the server forwards the
+traffic for a pair whose direct attempt failed; `forced` relays every pair.
+
+Both machines must compute bit-identical floats. Stock PCSX2 rounds some
+results differently from a PS2, so a match between it and a console, or a
+differently configured emulator, desyncs about a minute in. The game has no
+rollback or state transfer. [Playing on an emulator](#playing-on-an-emulator)
+covers the builds and settings that match a PS2. The
+[lockstep notes](docs/games/nba2k12/lockstep.md) describe the sync check and
+the float differences, and the
 [RNG logger patch](patches/nba2k12/README.md#rng-logger-debug) finds the first
 differing draw between two runs.
 
 Players behind the same router are given each other's LAN address, so they
-don't need hairpin NAT.
+don't need hairpin NAT. Emulators report a virtual LAN address, so in
+adaptive mode two emulators behind one router are relayed instead.
 
 Real consoles are a project target; physical-console testing remains open.
 Sign-in, lobbies and Quick Match need no PNACH or modified disc. Hosting a
 private match from a Friends invite on PCSX2 Sockets currently needs the
 Friends invite patch on the inviting PC.
+
+## Playing on an emulator
+
+Every player in a match needs PS2-accurate float math, or the match desyncs.
+Real PS2s have it. Emulators need the build or settings below.
+
+### PCSX2
+
+1. Download **PCSX2 with PS2Float** for Windows, Linux or macOS from the
+   [releases page](https://github.com/princebyyourlogic/pcsx2/releases/latest).
+   It is PCSX2 v2.8.2 with
+   [PCSX2#12001](https://github.com/PCSX2/pcsx2/pull/12001)'s software model
+   of the PS2's float unit, wired into the recompilers so the game runs at
+   full speed. Your settings, BIOS and memory cards carry over.
+2. Turn off **Settings → Interface → Automatic Updater**. Updating replaces
+   this build with stock PCSX2.
+3. Right-click NBA 2K12, choose **Properties → Advanced**, and turn on all
+   three **Software Float** options and all three **VU0 Software Float**
+   options: Addition/Subtraction, Multiplication and Division/Square Root.
+   Leave the EE and VU0 recompilers on.
+4. Under **Settings → Network & HDD**, enable the network adapter with
+   **Sockets**, and set DNS to a resolver that sends
+   `nba2k9.games.2ksports.com` to the server and handles DNAS (see
+   [DNS redirects](#dns-redirects)).
+
+A 13-minute ranked match between this build and a real PS2 stayed in sync for
+all 19,912 frames.
+
+Voice chat needs **Controllers → USB Port 2 → Logitech USB Headset** with a
+microphone and an output device. Stock PCSX2 fails to create that device on
+some Linux builds (*Failed to create USB device … (Logitech USB Headset)*)
+because its USB descriptor parser reads past the end of the table. A fix is
+ready for the next release of the PS2Float build.
+
+### ARMSX2
+
+ARMSX2 (Android and iOS) has its own model of the PS2's float unit. Its
+"Exact" clamp modes match PS2Float on every multiply, divide and square root
+in a 10-million-case comparison, and differ only on add and subtract results
+below the smallest normal float, which the game does not produce.
+
+1. Long-press NBA 2K12 to open its own settings (on a controller, highlight
+   it and press X).
+2. Under **Performance → Speedhacks**, set **EE/FPU Clamping** to **Exact**
+   and **VU Clamping** to **Exact**, and leave **VU1 Clamping** on
+   **Same as VU0**.
+3. Under **Network**, use **Online (Sockets)** and set **Primary DNS** to
+   your resolver.
+4. Restart the game.
+
+A ranked match between ARMSX2 on these settings and the PCSX2 build above
+compared 3,700 frames with no mismatch. ARMSX2 cannot do voice chat yet: it
+gives its emulated headset no audio device, so the headset neither records
+nor plays.
 
 ## How it fits together
 
@@ -78,7 +139,7 @@ Friends invite patch on the inviting PC.
       ├── DNAS ─────────────────────▶ separately configured DNAS service
       ├── account / lobby / social ─▶ Y2K (Go, TCP 3659) ──▶ PostgreSQL
       └── gameplay ─────────────────▶ peer directly, UDP 23658 lockstep
-                                       (or through Y2K's forced relay)
+                                       (or through Y2K's relay)
 ```
 
 DNS and DNAS are configured separately. The game runs DNAS before it looks up
