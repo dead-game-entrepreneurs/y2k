@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -176,7 +177,9 @@ func TestRelayTracksAndMasksSyncMarkers(t *testing.T) {
 	relay.route(handshake(1), aUDP, now)
 	relay.route(handshake(2), bUDP, now)
 
-	// Frames 126-129 wrap the seven-bit frame number. Frame 128 disagrees.
+	// The first seven-bit frame number, 126, counts as frame -2 because a match
+	// starts with negative pre-roll frames. Frames -2 to 1 wrap the seven-bit
+	// number, and frame 0 disagrees.
 	_, masked, ok := forwarded(t, relay.route(inputDatagram(126, 5, 6, 7, 8), aUDP, now))
 	if !ok {
 		t.Fatal("input was not forwarded")
@@ -188,7 +191,7 @@ func TestRelayTracksAndMasksSyncMarkers(t *testing.T) {
 	}
 	relay.route(inputDatagram(126, 5, 6, 9, 8), bUDP, now)
 	match := relay.pairs[1].match
-	if match.compared != 4 || match.mismatched != 1 || match.first != 128 {
+	if match.compared != 4 || match.mismatched != 1 || match.first != 0 {
 		t.Fatalf("compared %d, mismatched %d, first %d", match.compared, match.mismatched, match.first)
 	}
 	// Redundant copies of earlier frames are not compared twice.
@@ -209,7 +212,7 @@ func TestRelayTracksAndMasksSyncMarkers(t *testing.T) {
 		t.Fatalf("capture files = %v", files)
 	}
 	frames, _ := os.ReadFile(files[1])
-	if !bytes.Contains(frames, []byte("128,7,9,true,false")) {
+	if !bytes.Contains(frames, []byte("\n0,7,9,true,false,")) {
 		t.Fatalf("frame capture missing the mismatch:\n%s", frames)
 	}
 }
@@ -290,5 +293,44 @@ func TestForcedRelayReplacesPeerAddresses(t *testing.T) {
 	}
 	if p := alice.lobby.relay.pairs[1]; p == nil || p != alice.lobby.relay.pairs[2] {
 		t.Fatal("introduction did not pair the players on the relay")
+	}
+}
+
+func TestSyncTrackerReportsStalls(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	now := time.Now()
+	match := newSyncTracker(log, "", [2]uint64{1, 2}, now)
+	// The first frame number, 122, is pre-roll frame -6.
+	match.observe(0, inputDatagram(122, 1), now)
+	match.observe(1, inputDatagram(122, 1), now)
+	if match.frames[0] != -6 {
+		t.Fatalf("first frame = %d, want -6", match.frames[0])
+	}
+	match.observe(0, inputDatagram(123, 2), now.Add(4*time.Second))
+	if !strings.Contains(buf.String(), "relay input stalled") || !strings.Contains(buf.String(), "player=2") {
+		t.Fatalf("stall not logged:\n%s", buf.String())
+	}
+	match.observe(1, inputDatagram(123, 2), now.Add(5*time.Second))
+	if !strings.Contains(buf.String(), "relay input resumed") {
+		t.Fatalf("resume not logged:\n%s", buf.String())
+	}
+	match.observe(0, inputDatagram(124, 3), now.Add(9*time.Second))
+	match.finish(log, "input stopped")
+	if !strings.Contains(buf.String(), "stopped_first=2") {
+		t.Fatalf("first stopped side not logged:\n%s", buf.String())
+	}
+}
+
+func TestSyncTrackerReportsDesyncContext(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	now := time.Now()
+	match := newSyncTracker(log, "", [2]uint64{1, 2}, now)
+	match.observe(0, inputDatagram(0, 4, 5, 6), now)
+	match.observe(1, inputDatagram(0, 4, 5, 9), now)
+	out := buf.String()
+	if !strings.Contains(out, "relay desync detail") || !strings.Contains(out, "1: m5 s00 f0000 p000000000000 | m5") {
+		t.Fatalf("desync detail missing:\n%s", out)
 	}
 }
