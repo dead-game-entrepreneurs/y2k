@@ -270,6 +270,14 @@ ULP above it. The simulation map has 468 `div.s`, 183 `sqrt.s`, 74
 so stock PCSX2 cannot stay bit-identical with a PS2 through a full match.
 Two PCSX2 instances with identical settings do stay identical.
 
+On 2026-12-06 a PCSX2 built with PS2Float and the recompiler fallback in
+[patches/pcsx2](../../../patches/pcsx2/README.md) played a ranked match
+against a real PS2 through the relay: 12 minutes 50 seconds, 19,912 frames,
+19,293 compared, no mismatch. Both sides stopped within half a second of each
+other. Stock PCSX2 never got past about frame 2,000 against a PS2. The
+remaining stock float path is VU1, which the game appears to use only for
+rendering.
+
 Both live suspects in the PCSX2 capture decide when to draw by comparing an
 accumulated float timer with a threshold. The match between [two real
 consoles](lockstep.md#two-consoles-through-the-relay) shows that the
