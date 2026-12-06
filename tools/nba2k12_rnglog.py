@@ -274,23 +274,26 @@ class Pine:
         return reply[4:4 + struct.unpack_from("<I", reply)[0]].rstrip(b"\0").decode(errors="replace")
 
 
-def default_socket():
+def default_sockets():
     if os.name == "nt":
-        return "28011"
+        return ["28011"]
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     if not runtime:
-        return "/tmp/pcsx2.sock"
-    for candidate in (f"{runtime}/pcsx2.sock", f"{runtime}/.flatpak/net.pcsx2.PCSX2/xdg-run/pcsx2.sock"):
-        if os.path.exists(candidate):
-            return candidate
-    return f"{runtime}/pcsx2.sock"
+        return ["/tmp/pcsx2.sock"]
+    return [f"{runtime}/pcsx2.sock", f"{runtime}/.flatpak/net.pcsx2.PCSX2/xdg-run/pcsx2.sock"]
 
 
 def connect(args):
-    try:
-        return Pine(args.socket)
-    except OSError as error:
-        sys.exit(f"cannot reach PCSX2 PINE at {args.socket}: {error}. Enable PINE under Settings > Advanced.")
+    # A PCSX2 that exited uncleanly leaves its socket behind, so try each
+    # default location until one answers.
+    candidates = [args.socket] if args.socket else default_sockets()
+    errors = []
+    for path in candidates:
+        try:
+            return Pine(path)
+        except OSError as error:
+            errors.append(f"{path}: {error}")
+    sys.exit(f"cannot reach PCSX2 PINE ({'; '.join(errors)}). Enable PINE under Settings > Advanced.")
 
 
 def header(pine):
@@ -375,8 +378,8 @@ def command_diff(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--socket", default=default_socket(),
-                        help="PINE socket path, or a TCP port on Windows (default: %(default)s)")
+    parser.add_argument("--socket", help="PINE socket path, or a TCP port on Windows "
+                        f"(default: the first of {', '.join(default_sockets())} that answers)")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("pnach", help="print the patch section").set_defaults(func=lambda a: print(pnach_section(), end=""))
     commands.add_parser("status", help="check the game and logger").set_defaults(func=command_status)
