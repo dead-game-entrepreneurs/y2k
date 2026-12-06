@@ -1,0 +1,74 @@
+diff --git a/pcsx2/x86/iR5900.h b/pcsx2/x86/iR5900.h
+index cd28a1a9d..328dac13d 100644
+--- a/pcsx2/x86/iR5900.h
++++ b/pcsx2/x86/iR5900.h
+@@ -172,9 +172,18 @@ void eeRecompileCodeRC1(R5900FNPTR constcode, R5900FNPTR_INFO noconstcode, int x
+ // rd = rt op sa
+ void eeRecompileCodeRC2(R5900FNPTR constcode, R5900FNPTR_INFO noconstcode, int xmminfo);
+ 
++// With software float on, every recompiled FPU arithmetic op calls the
++// interpreter op instead, which computes the PS2Float result. The rest of the
++// EE stays recompiled.
+ #define FPURECOMPILE_CONSTCODE(fn, xmminfo) \
+ 	void rec##fn(void) \
+ 	{ \
++		if (CHECK_FPU_SOFT) \
++		{ \
++			iFlushCall(FLUSH_INTERPRETER); \
++			xFastCall((void*)(uptr)R5900::Interpreter::OpcodeImpl::COP1::fn); \
++			return; \
++		} \
+ 		if (CHECK_FPU_FULL) \
+ 			eeFPURecompileCode(DOUBLE::rec##fn##_xmm, R5900::Interpreter::OpcodeImpl::COP1::fn, xmminfo); \
+ 		else \
+diff --git a/pcsx2/x86/microVU_Macro.inl b/pcsx2/x86/microVU_Macro.inl
+index bdd6dac5b..513ac5ea6 100644
+--- a/pcsx2/x86/microVU_Macro.inl
++++ b/pcsx2/x86/microVU_Macro.inl
+@@ -119,7 +119,37 @@ bool mVUIsReservedCOP2(int hostreg)
+ 	return (hostreg == gprT1.GetId() || hostreg == gprT2.GetId() || hostreg == gprF0.GetId());
+ }
+ 
++// With VU0 software float on, macro ops run through the interpreter, which
++// computes PS2Float results, the same way INTERPRETATE_COP2_FUNC does below.
+ #define REC_COP2_mVU0(f, opName, mode) \
++	void recV##f() \
++	{ \
++		if (CHECK_VU_SOFT(0)) \
++		{ \
++			iFlushCall(FLUSH_FOR_POSSIBLE_MICRO_EXEC); \
++			xADD(ptr64[&cpuRegs.cycle], scaleblockcycles_clear()); \
++			recCall(V##f); \
++			return; \
++		} \
++		int _mode = (mode); \
++		setupMacroOp(_mode, opName); \
++		if (_mode & 4) \
++		{ \
++			mVU_##f(microVU0, 0); \
++			if (!microVU0.prog.IRinfo.info[0].lOp.isNOP) \
++			{ \
++				mVU_##f(microVU0, 1); \
++			} \
++		} \
++		else \
++		{ \
++			mVU_##f(microVU0, 1); \
++		} \
++		endMacroOp(_mode); \
++	}
++
++// CLIP only compares, so it keeps its recompiled code with software float on.
++#define REC_COP2_mVU0_EXACT(f, opName, mode) \
+ 	void recV##f() \
+ 	{ \
+ 		int _mode = (mode); \
+@@ -257,7 +287,7 @@ REC_COP2_mVU0(MSUBAz, "MSUBAz", 0x110);
+ REC_COP2_mVU0(MSUBAw, "MSUBAw", 0x110);
+ REC_COP2_mVU0(OPMULA, "OPMULA", 0x110);
+ REC_COP2_mVU0(OPMSUB, "OPMSUB", 0x110);
+-REC_COP2_mVU0(CLIP,   "CLIP",   0x108);
++REC_COP2_mVU0_EXACT(CLIP,   "CLIP",   0x108);
+ 
+ //------------------------------------------------------------------
+ // Macro VU - Redirect Lower Instructions
