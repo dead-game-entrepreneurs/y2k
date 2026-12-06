@@ -228,8 +228,13 @@ class Pine:
     READ32, READ64, WRITE32, TITLE, ID, STATUS = 0x02, 0x03, 0x06, 0x0B, 0x0C, 0x0F
 
     def __init__(self, path):
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.connect(path)
+        # PCSX2 serves PINE on a Unix socket, except on Windows, where it
+        # listens on TCP 127.0.0.1 at the PINE slot number.
+        if path.isdigit():
+            self.sock = socket.create_connection(("127.0.0.1", int(path)))
+        else:
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.sock.connect(path)
 
     def call(self, commands):
         body = b"".join(commands)
@@ -270,6 +275,8 @@ class Pine:
 
 
 def default_socket():
+    if os.name == "nt":
+        return "28011"
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     if not runtime:
         return "/tmp/pcsx2.sock"
@@ -368,7 +375,8 @@ def command_diff(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--socket", default=default_socket(), help="PINE socket path (default: %(default)s)")
+    parser.add_argument("--socket", default=default_socket(),
+                        help="PINE socket path, or a TCP port on Windows (default: %(default)s)")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("pnach", help="print the patch section").set_defaults(func=lambda a: print(pnach_section(), end=""))
     commands.add_parser("status", help="check the game and logger").set_defaults(func=command_status)

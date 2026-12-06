@@ -40,7 +40,7 @@ reads them back as zero, so the hook does nothing. Draws made through
 Draws made while seeding are skipped.
 
 1. Enable **Settings → Advanced → Enable Extended RAM (Dev Console)** and
-   **Settings → Advanced → Enable PINE**.
+   **Settings → Advanced → Enable PINE**. Keep the PINE slot at 28011.
 2. In NBA 2K12's **Properties → Patches**, enable **NBA 2K12 RNG logger
    (debug)**. Then boot the game.
 3. Check that the logger is armed:
@@ -85,7 +85,12 @@ Experiments that use this patch:
 
 The online lockstep loop updates the frame counter. Offline play leaves it
 fixed, so offline dumps align on draw numbers instead. Compare runs only when
-they use the same extended RAM setting. The tool talks to
-`$XDG_RUNTIME_DIR/pcsx2.sock` by default. Use `--socket` for a Flatpak
-sandbox or another PINE slot. The patch section is generated with
+they use the same extended RAM setting. On Linux the tool talks to
+`$XDG_RUNTIME_DIR/pcsx2.sock`, or the Flatpak sandbox's socket when that
+exists. On Windows it connects to TCP port 28011 on 127.0.0.1. Use
+`--socket` for another path or port.
+
+For a match between two PCs, both need the same PCSX2 version and the same
+EE and VU rounding and clamping settings, so they compute the same floats.
+Set **EE division rounding** to Chop on both, which is what a PS2 reports. The patch section is generated with
 `tools/nba2k12_rnglog.py pnach`. Regenerate it after changing the tool.
