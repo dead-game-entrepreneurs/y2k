@@ -182,9 +182,13 @@ docker compose up -d --build --wait
 docker compose logs -f y2k
 ```
 
-PostgreSQL listens only on loopback and keeps its data in the `postgres`
-Compose volume. The server applies schema migrations at startup. Stop with
-`docker compose down`; the volume stays until you remove it with `-v`.
+The bundled PostgreSQL (`COMPOSE_PROFILES=postgres`) listens only on loopback
+and keeps its data in the `postgres` Compose volume. The server applies schema
+migrations at startup. Stop with `docker compose down`; the volume stays until
+you remove it with `-v`. To use an external PostgreSQL server instead, such as
+one shared with other services, and for upgrades, backups and restores, see
+[deployment](docs/deployment.md). An install from before the database profile
+needs `COMPOSE_PROFILES=postgres` added to its `.env`.
 
 Allow or forward these ports:
 
@@ -193,6 +197,13 @@ Allow or forward these ports:
 | TCP 3659 | Accounts, lobbies, matchmaking, friends and statistics |
 | UDP 23658 | Peer-to-peer gameplay. Without the relay, forward it to each player's console. With `Y2K_RELAY=forced` or `adaptive`, open it on the server |
 
+Y2K also serves `/healthz` and a public, read-only
+[stats document](docs/stats-api.md) (`/api/v1/stats`: players online and open
+lobbies and matches, never names or addresses) on loopback TCP 18110. Keep it
+off the public internet; a website reads it over loopback.
+[NBA 2K12's stats notes](docs/games/nba2k12/public-stats.md) say what each
+field means for that title. [Ports](docs/ports.md) lists every port.
+
 ### Settings
 
 | Variable | Default | Purpose |
@@ -200,9 +211,11 @@ Allow or forward these ports:
 | `Y2K_GAME` | `nba2k12` | Adapter to run |
 | `Y2K_BIND` | `127.0.0.1` (example uses `0.0.0.0`) | IPv4 listen address |
 | `Y2K_PORT` | title's stock port (3659) | TCP listen port |
-| `Y2K_POSTGRES_PASSWORD` | required in Compose | PostgreSQL password |
-| `Y2K_PG_PORT` | `55434` | Loopback PostgreSQL port |
-| `Y2K_DATABASE_URL` | set by Compose | PostgreSQL URI for a standalone binary; use `PGPASSWORD` for the password |
+| `Y2K_HTTP_BIND`, `Y2K_HTTP_PORT` | `127.0.0.1`, `18110` | Loopback HTTP listener for `/healthz` and `/api/v1/stats`; port `0` turns it off |
+| `COMPOSE_PROFILES` | `postgres` in the example | `postgres` runs the bundled database; empty uses `Y2K_DATABASE_URL` alone |
+| `Y2K_POSTGRES_PASSWORD` | required in Compose | Password of the database role; Compose passes it as `PGPASSWORD` |
+| `Y2K_PG_PORT` | `55437` | Bundled PostgreSQL's loopback port |
+| `Y2K_DATABASE_URL` | the bundled database | PostgreSQL URI without the password, for an [external server](docs/deployment.md#using-an-external-postgresql) or a standalone binary (with `PGPASSWORD`) |
 | `Y2K_TEST_ACCOUNT`, `Y2K_TEST_PASSWORD` | `2KTest`, empty | Optional seeded profile with ID 1 |
 | `Y2K_PEER_ACCOUNT`, `Y2K_PEER_PASSWORD` | empty | Optional second seeded profile with ID 2 |
 | `Y2K_RELAY` | `off` | `forced` sends all match traffic through the server's UDP 23658 relay; `adaptive` connects players directly and relays a pair after a direct attempt fails |
@@ -243,17 +256,20 @@ The pinned Go toolchain runs in Docker; a local Go install is optional.
 scripts/go test ./...
 scripts/go vet ./...
 scripts/go build ./cmd/y2k
+scripts/compose-smoke   # starts the stack with bundled and external PostgreSQL
 ```
 
 | Path | Contents |
 | --- | --- |
 | `cmd/y2k` | Entry point and adapter registration |
-| `internal/app` | Configuration, TCP listener and session registry |
-| `internal/game` | Game adapter contract |
+| `internal/app` | Configuration, TCP listener, session registry and the loopback HTTP listener |
+| `internal/game` | Game adapter contract, including the stats snapshot |
 | `internal/protocol/vc` | Visual Concepts framing, legacy crypto and login |
 | `internal/games/nba2k12` | NBA 2K12 lobbies, matchmaking, challenges, gameplay relay, V.I.P., friends, messages, rankings and feedback |
 | `internal/storage` | PostgreSQL accounts, profiles, rankings, friends and embedded migrations |
+| `internal/statstest` | The shared stats schema and its test validator |
 | `configs/` | Example DNS rules |
+| `scripts/` | Go toolchain wrapper and the Compose smoke test |
 | `patches/` | Optional PCSX2 patches and their guide |
 | `tools/`, `ghidra/scripts/` | Local disc analysis and RNG logger helpers; not used by the server |
 

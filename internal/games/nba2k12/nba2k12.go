@@ -36,7 +36,7 @@ func Definition() game.Definition {
 		offers:  make(map[socialOffer]offerState),
 	}
 	return game.Definition{
-		Key: "nba2k12", Hostname: "nba2k9.games.2ksports.com",
+		Key: "nba2k12", Name: "NBA 2K12", Platform: "PS2", Hostname: "nba2k9.games.2ksports.com",
 		TitleID: titleID, Version: 0x20040615, Port: 3659,
 		Material: material,
 		OpenSession: func(player vc.Player, endpoint game.Endpoint, notify func(vc.Frame), services game.Services) game.Session {
@@ -54,6 +54,7 @@ func Definition() game.Definition {
 			lobby.policy = newRelayPolicy(!config.Adaptive, config.Log)
 			return serve, nil
 		},
+		Activity: lobby.activity,
 	}
 }
 

@@ -28,6 +28,7 @@ type lobbyService struct {
 	members     map[uint64]*lobbySession
 	matches     map[uint64]matchAdvertisement
 	nextMatchID uint64
+	nextGameSeq uint64 // numbers registered matches for the stats document
 	// relay and policy are set before sessions start when the relay is on.
 	relay  *gameRelay
 	policy *relayPolicy
