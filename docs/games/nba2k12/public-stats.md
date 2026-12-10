@@ -12,7 +12,7 @@ the lobby lock and never reads the database.
 
 | Field | Source |
 | --- | --- |
-| `players_online` | Signed-in accounts with an open title session: the same set the online menu's **Online** count uses ([counts](../../../internal/games/nba2k12/counts.go)). The server opens the title session at the account's first request after login other than a keepalive; the retail client starts its post-login reads (the `0x4c` V.I.P. download, then `0x50` records) as soon as login succeeds (observed; [network flow](network-flow.md#post-login-records-and-rating)). A reconnecting player replaces their old session, so each account counts once. |
+| `players_online` | Matches the in-game online menu's **Online** count rather than counting every connected client ([counts](../../../internal/games/nba2k12/counts.go)): one per signed-in account with an open title session. The server opens the title session at the account's first request after login other than a keepalive; the retail client starts its post-login reads (the `0x4c` V.I.P. download, then `0x50` records) as soon as login succeeds (observed; [network flow](network-flow.md#post-login-records-and-rating)). A reconnecting player's new session replaces the old one, so an account never counts twice. |
 | `players_in_lobbies` | Distinct online players who are in the Public Lobby, host a match advertisement, or report the `0x08` in-match flag (`0x2`, the online menu's **Playing** count). Players in a match the server cannot pair, such as a private match, count here without a `lobbies[]` entry. |
 
 `lobbies[]` holds three kinds of entry, in this order:
