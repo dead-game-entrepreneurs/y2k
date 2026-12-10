@@ -13,6 +13,12 @@ pg_port=${Y2K_SMOKE_PG_PORT:-55737}
 external_port=${Y2K_SMOKE_EXTERNAL_PORT:-55738}
 http_port=${Y2K_SMOKE_HTTP_PORT:-18737}
 game_port=${Y2K_SMOKE_GAME_PORT:-13737}
+# Compose prefers exported variables to --env-file, so an exported deployment
+# setting such as Y2K_DATABASE_URL would point the stack (and the restores
+# below) at a real database. Drop them all; the smoke settings are read above.
+while read -r name; do
+  unset "$name"
+done < <(compgen -e | grep -E '^(Y2K_|COMPOSE_|PGPASSWORD$)')
 external=$project-external
 password=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
 work=$(mktemp -d)
@@ -74,6 +80,14 @@ check_stats() {
   done
 }
 
+# docs/deployment.md#restoring-an-external-database: decode the whole dump to
+# SQL first, then drop and load in one transaction.
+# shellcheck disable=SC2016 # expanded by the client container's shell
+external_restore='sql=$(mktemp)
+pg_restore --no-owner --no-acl -f "$sql"
+psql -1 -q -o /dev/null -v ON_ERROR_STOP=1 -d "$Y2K_DATABASE_URL" \
+  -c "DROP OWNED BY CURRENT_USER;" -f "$sql"'
+
 migrations() {
   compose run --rm --no-deps -T pg-client sh -c \
     'exec psql -Atq -d "$Y2K_DATABASE_URL" -c "SELECT count(*) FROM schema_migrations"' < /dev/null
@@ -93,9 +107,12 @@ check_stats
 before=$(migrations)
 backup
 compose stop y2k
+compose exec -T postgres pg_restore --list < "$work/y2k.dump" > /dev/null
 compose exec -T postgres dropdb -U y2k --force y2k
 compose exec -T postgres createdb -U y2k y2k
 compose exec -T postgres pg_restore -U y2k -d y2k --no-owner --exit-on-error < "$work/y2k.dump"
+# Before Y2K starts, since startup would recreate missing migration records.
+[[ $(migrations) == "$before" ]]
 compose start y2k
 wait_healthy
 [[ $(migrations) == "$before" ]]
@@ -124,9 +141,14 @@ before=$(migrations)
 [[ $before -gt 0 ]]
 backup
 compose stop y2k
-compose run --rm --no-deps -T pg-client sh -c \
-  '{ echo "DROP OWNED BY CURRENT_USER;"; pg_restore --no-owner --no-acl -f -; } |
-   psql -1 -q -o /dev/null -v ON_ERROR_STOP=1 -d "$Y2K_DATABASE_URL"' < "$work/y2k.dump"
+# An unreadable dump must fail before anything is dropped.
+if compose run --rm --no-deps -T pg-client sh -ec "$external_restore" < /dev/null 2> /dev/null; then
+  echo 'an empty dump was restored' >&2
+  exit 1
+fi
+[[ $(migrations) == "$before" ]]
+compose run --rm --no-deps -T pg-client sh -ec "$external_restore" < "$work/y2k.dump"
+[[ $(migrations) == "$before" ]]
 compose start y2k
 wait_healthy
 [[ $(migrations) == "$before" ]]

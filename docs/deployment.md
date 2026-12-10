@@ -89,9 +89,10 @@ docker compose start y2k
 
 ### Restoring the bundled database
 
-Recreate the database, then load the dump:
+Check that the dump reads back, recreate the database, then load the dump:
 
 ```sh
+docker compose exec -T postgres pg_restore --list < y2k.dump > /dev/null
 docker compose exec -T postgres dropdb -U y2k --force y2k
 docker compose exec -T postgres createdb -U y2k y2k
 docker compose exec -T postgres pg_restore -U y2k -d y2k --no-owner --exit-on-error < y2k.dump
@@ -99,14 +100,17 @@ docker compose exec -T postgres pg_restore -U y2k -d y2k --no-owner --exit-on-er
 
 ### Restoring an external database
 
-The service role cannot drop or create its database. Instead, one transaction
-drops everything the role owns, including tables a newer migration added, and
-loads the dump:
+The service role cannot drop or create its database. Instead, the client
+first decodes the whole dump to SQL, stopping if the dump is unreadable. Then
+one transaction drops everything the role owns, including tables a newer
+migration added, and loads the dump:
 
 ```sh
-docker compose run --rm --no-deps -T pg-client sh -c \
-  '{ echo "DROP OWNED BY CURRENT_USER;"; pg_restore --no-owner --no-acl -f -; } |
-   psql -1 -q -o /dev/null -v ON_ERROR_STOP=1 -d "$Y2K_DATABASE_URL"' < y2k.dump
+docker compose run --rm --no-deps -T pg-client sh -ec '
+  sql=$(mktemp)
+  pg_restore --no-owner --no-acl -f "$sql"
+  psql -1 -q -o /dev/null -v ON_ERROR_STOP=1 -d "$Y2K_DATABASE_URL" \
+    -c "DROP OWNED BY CURRENT_USER;" -f "$sql"' < y2k.dump
 ```
 
 If any statement fails, the transaction rolls back and the database is left
