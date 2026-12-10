@@ -1,7 +1,7 @@
 # Architecture
 
-Y2K is one Go process with a TCP listener, a title adapter and a PostgreSQL
-store.
+Y2K is one Go process with a TCP listener, a title adapter, a PostgreSQL
+store and a loopback HTTP listener.
 
 ```text
  cmd/y2k ──▶ internal/app ──▶ internal/protocol/vc ──▶ internal/games/nba2k12
@@ -23,7 +23,12 @@ store.
    session registry.
 5. `internal/storage` applies the embedded SQL migrations at startup and
    owns accounts, V.I.P. profiles, rankings, friends, messages and opponent
-   feedback.
+   feedback. The database is the bundled Compose container or an external
+   server ([deployment](deployment.md)).
+6. After migrations, `internal/app` opens the loopback HTTP listener for
+   `/healthz` and the public [stats document](stats-api.md). The title's
+   `Definition.Activity` snapshots players and lobbies under its own lock,
+   without storage calls.
 
 ## Boundaries
 
@@ -33,6 +38,8 @@ store.
   title.
 - `internal/games/nba2k12` owns every NBA 2K12 opcode, record layout and
   title policy.
+- The stats document carries counts and game settings only. Adapters never
+  put names, player IDs or addresses in `game.Activity`.
 - Gameplay never reaches the server. The two consoles run deterministic
   lockstep over UDP 23658 after the server introduces them. See
   [Gameplay lockstep](games/nba2k12/lockstep.md).
@@ -41,4 +48,5 @@ store.
 
 Confirm the executable hash, greeting material, port and request and reply
 formats first. Then add a package under `internal/games/`, register it in
-`cmd/y2k`, add a DNS example under `configs/` and notes under `docs/games/`.
+`cmd/y2k`, add a DNS example under `configs/` and notes under `docs/games/`,
+including a "Stats" section for its `Activity` snapshot.

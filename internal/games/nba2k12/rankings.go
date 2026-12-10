@@ -27,6 +27,7 @@ type rankedRegistration struct {
 type registeredMatch struct {
 	match game.RankedMatch
 	start time.Time
+	seq   uint64 // public stats ID
 }
 
 // Called with the lobby lock held. Retain introductions after 0x31 withdraws
@@ -73,7 +74,8 @@ func (s *lobbySession) registerRanked(wire uint64) {
 		return
 	}
 	a, b := s.player.ID, opponent.player.ID
-	m := &registeredMatch{match: game.RankedMatch{WireID: wire, Players: [2]uint64{min(a, b), max(a, b)}}, start: now}
+	s.lobby.nextGameSeq++
+	m := &registeredMatch{match: game.RankedMatch{WireID: wire, Players: [2]uint64{min(a, b), max(a, b)}}, start: now, seq: s.lobby.nextGameSeq}
 	rand.Read(m.match.ID[:])
 	s.ranked, opponent.ranked = m, m
 	slog.Info("ranked match registered", "wire_match", wire, "players", m.match.Players)

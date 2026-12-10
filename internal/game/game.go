@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"net/netip"
+	"time"
 
 	"github.com/dead-game-entrepreneurs/y2k/internal/protocol/vc"
 )
@@ -56,7 +57,11 @@ type RelayConfig struct {
 // Definition is selected before opening the listener. The greeting precedes
 // the first frame, so a listener starts with the selected title's greeting key.
 type Definition struct {
-	Key      string
+	Key string
+	// Name and Platform are the title's display name and platform as the
+	// README lists them, for the public stats document.
+	Name     string
+	Platform string
 	Hostname string
 	TitleID  uint16
 	Version  uint32
@@ -68,4 +73,34 @@ type Definition struct {
 	// clients its public address as every peer address. The returned function
 	// serves until its context ends. It is called before sessions start.
 	OpenRelay func(RelayConfig) (func(context.Context) error, error)
+	// Activity, when set, returns a snapshot of who is online and the open
+	// lobbies and matches. It must not touch storage.
+	Activity func() Activity
+}
+
+// Activity is a title's public stats snapshot (docs/stats-api.md): counts and
+// game settings only, never names, addresses or anything else that identifies
+// a player.
+type Activity struct {
+	// PlayersOnline counts distinct accounts with a live session.
+	PlayersOnline int
+	// PlayersInLobbies counts those in a lobby, room or match.
+	PlayersInLobbies int
+	Lobbies          []Lobby
+}
+
+// Lobby is one open lobby, room or match.
+type Lobby struct {
+	// ID is opaque and stable for the lobby's lifetime, never a name.
+	ID      string
+	Players int
+	// MaxPlayers is zero when the title does not say.
+	MaxPlayers int
+	// GameType and Map are the names players see, or empty when unknown.
+	GameType, Map string
+	// Attributes holds other settings under snake_case keys, with string,
+	// number or boolean values.
+	Attributes map[string]any
+	// StartedAt is when the match started, or zero while it is forming.
+	StartedAt time.Time
 }

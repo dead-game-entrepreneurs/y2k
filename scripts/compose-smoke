@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# Starts the Compose stack twice: with the bundled PostgreSQL (the default) and
+# with an external server (COMPOSE_PROFILES= and Y2K_DATABASE_URL), like the
+# shared revival-postgres server. Each run checks /healthz and /api/v1/stats,
+# takes a backup with pg-client and restores it the way docs/deployment.md
+# describes. It uses its own project name and ports, so it can run beside a
+# local stack.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+project=${Y2K_SMOKE_PROJECT:-y2k-smoke}
+pg_port=${Y2K_SMOKE_PG_PORT:-55737}
+external_port=${Y2K_SMOKE_EXTERNAL_PORT:-55738}
+http_port=${Y2K_SMOKE_HTTP_PORT:-18737}
+game_port=${Y2K_SMOKE_GAME_PORT:-13737}
+external=$project-external
+password=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+work=$(mktemp -d)
+env_file=$work/env
+touch "$env_file"
+# Build under another tag, leaving a local stack's y2k:local alone.
+printf 'services:\n  y2k:\n    image: %s:local\n' "$project" > "$work/compose.override.yaml"
+
+compose() {
+  docker compose --project-name "$project" --env-file "$env_file" \
+    -f compose.yaml -f "$work/compose.override.yaml" "$@"
+}
+cleanup() {
+  status=$?
+  if ((status != 0)); then
+    compose logs --no-color --tail 50 y2k || true
+  fi
+  compose --profile postgres --profile pg-client down -v --remove-orphans > /dev/null 2>&1 || true
+  docker rm -f "$external" > /dev/null 2>&1 || true
+  docker image rm "$project:local" > /dev/null 2>&1 || true
+  rm -rf "$work"
+  exit "$status"
+}
+trap cleanup EXIT
+
+write_env() { # COMPOSE_PROFILES, Y2K_DATABASE_URL
+  cat > "$env_file" << EOF
+COMPOSE_PROFILES=$1
+Y2K_DATABASE_URL=$2
+Y2K_BIND=127.0.0.1
+Y2K_PORT=$game_port
+Y2K_HTTP_PORT=$http_port
+Y2K_PG_PORT=$pg_port
+Y2K_POSTGRES_PASSWORD=$password
+Y2K_UID=$(id -u)
+Y2K_GID=$(id -g)
+EOF
+}
+
+wait_healthy() {
+  for _ in $(seq 90); do
+    if curl -fsS "http://127.0.0.1:$http_port/healthz" > /dev/null 2>&1; then
+      return
+    fi
+    sleep 1
+  done
+  echo "Y2K did not answer /healthz" >&2
+  return 1
+}
+
+check_stats() {
+  local stats
+  stats=$(curl -fsS "http://127.0.0.1:$http_port/api/v1/stats")
+  for want in '"schema":"revival-stats/v1"' '"service":"y2k"' '"slug":"nba2k12"' '"players_online":0'; do
+    if [[ $stats != *"$want"* ]]; then
+      echo "stats lack $want: $stats" >&2
+      return 1
+    fi
+  done
+}
+
+migrations() {
+  compose run --rm --no-deps -T pg-client sh -c \
+    'exec psql -Atq -d "$Y2K_DATABASE_URL" -c "SELECT count(*) FROM schema_migrations"' < /dev/null
+}
+
+backup() {
+  compose run --rm --no-deps -T pg-client sh -c 'exec pg_dump -d "$Y2K_DATABASE_URL" -Fc' < /dev/null > "$work/y2k.dump"
+  [[ $(compose run --rm --no-deps -T pg-client pg_restore --list < "$work/y2k.dump") == *'TABLE public schema_migrations'* ]]
+}
+
+echo '== Bundled PostgreSQL'
+write_env postgres ''
+compose up -d --build --wait
+[[ $(compose ps --services --status running | sort | tr '\n' ' ') == 'postgres y2k ' ]]
+wait_healthy
+check_stats
+before=$(migrations)
+backup
+compose stop y2k
+compose exec -T postgres dropdb -U y2k --force y2k
+compose exec -T postgres createdb -U y2k y2k
+compose exec -T postgres pg_restore -U y2k -d y2k --no-owner --exit-on-error < "$work/y2k.dump"
+compose start y2k
+wait_healthy
+[[ $(migrations) == "$before" ]]
+compose --profile postgres down -v
+
+echo '== External PostgreSQL'
+docker run -d --name "$external" -e POSTGRES_PASSWORD="$password" \
+  -p "127.0.0.1:$external_port:5432" postgres:18 > /dev/null
+for _ in $(seq 60); do
+  docker exec "$external" pg_isready -U postgres -q && break
+  sleep 1
+done
+# The shared server's layout: a login role owning its own database, which
+# PUBLIC cannot connect to.
+docker exec -i "$external" psql -U postgres -v ON_ERROR_STOP=1 -q -v password="$password" << 'SQL'
+CREATE ROLE y2k LOGIN PASSWORD :'password';
+CREATE DATABASE y2k OWNER y2k;
+REVOKE CONNECT, TEMPORARY ON DATABASE y2k FROM PUBLIC;
+SQL
+write_env '' "postgres://y2k@127.0.0.1:$external_port/y2k?sslmode=disable"
+compose up -d --build --wait
+[[ $(compose ps --services --status running) == y2k ]]
+wait_healthy
+check_stats
+before=$(migrations)
+[[ $before -gt 0 ]]
+backup
+compose stop y2k
+compose run --rm --no-deps -T pg-client sh -c \
+  '{ echo "DROP OWNED BY CURRENT_USER;"; pg_restore --no-owner --no-acl -f -; } |
+   psql -1 -q -o /dev/null -v ON_ERROR_STOP=1 -d "$Y2K_DATABASE_URL"' < "$work/y2k.dump"
+compose start y2k
+wait_healthy
+[[ $(migrations) == "$before" ]]
+echo 'Compose smoke test passed in both modes'

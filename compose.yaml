@@ -1,15 +1,23 @@
+# The bundled PostgreSQL runs with the `postgres` profile (COMPOSE_PROFILES=postgres
+# in .env). To use an external server instead, set COMPOSE_PROFILES= and
+# Y2K_DATABASE_URL (docs/deployment.md#using-an-external-postgresql).
 name: y2k
+
+# One definition, so y2k and pg-client always reach the same database. The
+# password stays out of the URL; PGPASSWORD carries Y2K_POSTGRES_PASSWORD.
+x-database-url: &database-url ${Y2K_DATABASE_URL:-postgres://y2k@127.0.0.1:${Y2K_PG_PORT:-55437}/y2k?sslmode=disable}
 
 services:
   postgres:
     image: postgres:18
+    profiles: [postgres]
     restart: unless-stopped
     environment:
       POSTGRES_DB: y2k
       POSTGRES_USER: y2k
       POSTGRES_PASSWORD: ${Y2K_POSTGRES_PASSWORD:?set Y2K_POSTGRES_PASSWORD in .env}
     ports:
-      - "127.0.0.1:${Y2K_PG_PORT:-55434}:5432"
+      - "127.0.0.1:${Y2K_PG_PORT:-55437}:5432"
     volumes:
       - postgres:/var/lib/postgresql
     healthcheck:
@@ -26,6 +34,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+        required: false
     user: "${Y2K_UID:-1000}:${Y2K_GID:-1000}"
     environment:
       Y2K_GAME: ${Y2K_GAME:-nba2k12}
@@ -35,7 +44,9 @@ services:
       Y2K_RELAY_IP: ${Y2K_RELAY_IP:-}
       Y2K_RELAY_SYNC: ${Y2K_RELAY_SYNC:-check}
       Y2K_RELAY_CAPTURE_DIR: ${Y2K_RELAY_CAPTURE_DIR:-}
-      Y2K_DATABASE_URL: postgres://y2k@127.0.0.1:${Y2K_PG_PORT:-55434}/y2k?sslmode=disable
+      Y2K_HTTP_BIND: ${Y2K_HTTP_BIND:-127.0.0.1}
+      Y2K_HTTP_PORT: ${Y2K_HTTP_PORT:-18110}
+      Y2K_DATABASE_URL: *database-url
       PGPASSWORD: ${Y2K_POSTGRES_PASSWORD:?set Y2K_POSTGRES_PASSWORD in .env}
       Y2K_TEST_ACCOUNT: ${Y2K_TEST_ACCOUNT:-2KTest}
       Y2K_TEST_PASSWORD: ${Y2K_TEST_PASSWORD:-}
@@ -51,6 +62,16 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  # A PostgreSQL client for backups and restores in either mode; only
+  # `docker compose run` starts it (docs/deployment.md#backups).
+  pg-client:
+    image: postgres:18
+    profiles: [pg-client]
+    network_mode: host
+    environment:
+      Y2K_DATABASE_URL: *database-url
+      PGPASSWORD: ${Y2K_POSTGRES_PASSWORD:?set Y2K_POSTGRES_PASSWORD in .env}
 
 volumes:
   postgres:

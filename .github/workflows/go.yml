@@ -26,3 +26,9 @@ jobs:
           patch = open("patches/nba2k12/SLUS-21950_8442B88C.pnach").read()
           assert section in patch, "regenerate the RNG logger section with tools/nba2k12_rnglog.py pnach"
           PY
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the stack with bundled and external PostgreSQL
+        run: scripts/compose-smoke

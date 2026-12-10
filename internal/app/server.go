@@ -56,6 +56,22 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 			}
 		}()
 	}
+	// The HTTP listener opens after migrations, so /healthz means ready.
+	if cfg.HTTPListen.IsValid() {
+		httpListener, err := net.Listen("tcp4", cfg.HTTPListen.String())
+		if err != nil {
+			return fmt.Errorf("open HTTP listener: %w", err)
+		}
+		log.Info("HTTP listening", "addr", httpListener.Addr())
+		httpDone := make(chan struct{})
+		defer func() { <-httpDone }()
+		httpCtx, stopHTTP := context.WithCancel(ctx)
+		defer stopHTTP()
+		go func() {
+			defer close(httpDone)
+			serveHTTP(httpCtx, httpListener, HTTPHandler(cfg.Game), log)
+		}()
+	}
 	listener, err := net.Listen("tcp4", cfg.Listen.String())
 	if err != nil {
 		return err
