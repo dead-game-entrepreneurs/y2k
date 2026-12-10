@@ -89,13 +89,15 @@ docker compose start y2k
 
 ### Restoring the bundled database
 
-Check that the dump reads back, recreate the database, then load the dump:
+Decode the whole dump first, so a missing, truncated or unreadable file stops
+the chain before the database is dropped. Then recreate the database and load
+the dump:
 
 ```sh
-docker compose exec -T postgres pg_restore --list < y2k.dump > /dev/null
-docker compose exec -T postgres dropdb -U y2k --force y2k
-docker compose exec -T postgres createdb -U y2k y2k
-docker compose exec -T postgres pg_restore -U y2k -d y2k --no-owner --exit-on-error < y2k.dump
+docker compose exec -T postgres pg_restore -f /dev/null < y2k.dump &&
+  docker compose exec -T postgres dropdb -U y2k --force y2k &&
+  docker compose exec -T postgres createdb -U y2k y2k &&
+  docker compose exec -T postgres pg_restore -U y2k -d y2k --no-owner --exit-on-error < y2k.dump
 ```
 
 ### Restoring an external database

@@ -107,7 +107,13 @@ check_stats
 before=$(migrations)
 backup
 compose stop y2k
-compose exec -T postgres pg_restore --list < "$work/y2k.dump" > /dev/null
+# Only a full decode reads the table data; --list stops at the table of contents.
+head -c "$(($(wc -c < "$work/y2k.dump") * 3 / 4))" "$work/y2k.dump" > "$work/truncated.dump"
+if compose exec -T postgres pg_restore -f /dev/null < "$work/truncated.dump" 2> /dev/null; then
+  echo 'a truncated dump decoded' >&2
+  exit 1
+fi
+compose exec -T postgres pg_restore -f /dev/null < "$work/y2k.dump"
 compose exec -T postgres dropdb -U y2k --force y2k
 compose exec -T postgres createdb -U y2k y2k
 compose exec -T postgres pg_restore -U y2k -d y2k --no-owner --exit-on-error < "$work/y2k.dump"
