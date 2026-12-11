@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Daily private PostgreSQL backup (docs/deployment.md#daily-backups). Install it in its own
+# private backup directory; dumps go to <that directory>/<UTC time>/y2k.dump, 14 are kept.
+set -euo pipefail
+umask 077
+root=$(cd -- "$(dirname -- "$0")" && pwd)
+checkout=${Y2K_CHECKOUT:-$HOME/y2k}
+exec 9>"$root/backup.lock"
+flock -n 9 || exit 0
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+staging=$(mktemp -d "$root/.partial.XXXXXXXX")
+trap 'rm -rf -- "$staging"' EXIT
+# pg-client reads the same URL and password as Y2K, so this dumps either database mode.
+y2k() { (cd "$checkout" && docker compose "$@"); }
+y2k run --rm --no-deps -T pg-client sh -c 'exec pg_dump -d "$Y2K_DATABASE_URL" -Fc' < /dev/null > "$staging/y2k.dump"
+y2k run --rm --no-deps -T pg-client pg_restore --list < "$staging/y2k.dump" > /dev/null
+mv -- "$staging" "$root/$stamp"
+{ ls -d "$root"/[0-9]*T[0-9]*Z 2>/dev/null || true; } | sort | head -n -14 | xargs -r rm -rf --
+printf 'Private PostgreSQL backup verified: %s\n' "$stamp"
