@@ -61,7 +61,7 @@ func fetchStats(t *testing.T, definition game.Definition) ([]byte, statsDoc) {
 func TestStatsListsNBA2K12WithNobodyOnline(t *testing.T) {
 	_, doc := fetchStats(t, Definition())
 	title := doc.Games[0]
-	// The empty Public Lobby is not listed (docs/stats-api.md).
+	// The Public Lobby is chat, never listed (docs/stats-api.md).
 	if title.PlayersOnline != 0 || title.PlayersInLobbies != 0 || title.Lobbies == nil || len(title.Lobbies) != 0 {
 		t.Fatalf("title %+v", title)
 	}
@@ -169,14 +169,11 @@ func TestStatsReportsLobbiesAndMatchesWithoutNames(t *testing.T) {
 
 	body, doc := fetchStats(t, definition)
 	title := doc.Games[0]
-	if title.PlayersOnline != 7 || title.PlayersInLobbies != 6 || len(title.Lobbies) != 4 {
+	// The two players only in the Public Lobby are online, not in a game.
+	if title.PlayersOnline != 7 || title.PlayersInLobbies != 4 || len(title.Lobbies) != 3 {
 		t.Fatalf("stats %s", body)
 	}
-	lobby, quick, private, match := title.Lobbies[0], title.Lobbies[1], title.Lobbies[2], title.Lobbies[3]
-	if lobby.ID != "lobby-1" || lobby.Players != 2 || lobby.State != "waiting" || *lobby.MaxPlayers != 16 ||
-		*lobby.GameType != "Public Lobby" || lobby.Map != nil || len(lobby.Attributes) != 0 || lobby.StartedAt != nil {
-		t.Fatalf("lobby %+v", lobby)
-	}
+	quick, private, match := title.Lobbies[0], title.Lobbies[1], title.Lobbies[2]
 	for _, ad := range []struct {
 		got  string
 		kind *string
@@ -219,8 +216,7 @@ func TestStatsReportsLobbiesAndMatchesWithoutNames(t *testing.T) {
 	alpha.Close()
 	body, doc = fetchStats(t, definition)
 	title = doc.Games[0]
-	if title.PlayersOnline != 5 || title.PlayersInLobbies != 2 || len(title.Lobbies) != 2 ||
-		title.Lobbies[0].Players != 1 || title.Lobbies[1].ID != "ad-2" {
+	if title.PlayersOnline != 5 || title.PlayersInLobbies != 1 || len(title.Lobbies) != 1 || title.Lobbies[0].ID != "ad-2" {
 		t.Fatalf("after the match and disconnects: %s", body)
 	}
 }
