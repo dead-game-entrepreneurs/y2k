@@ -19,19 +19,9 @@ func (l *lobbyService) activity() game.Activity {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	// The Public Lobby is chat: players in it only count as online.
 	busy := make(map[uint64]bool)
-	lobby := game.Lobby{ID: "lobby-" + strconv.Itoa(publicLobbyID), MaxPlayers: lobbyCapacity,
-		GameType: "Public Lobby", Attributes: map[string]any{}}
-	for id := range l.members {
-		if l.players[id] != nil {
-			lobby.Players++
-			busy[id] = true
-		}
-	}
 	var lobbies []game.Lobby
-	if lobby.Players > 0 { // the fixed room counts only while in use (docs/stats-api.md)
-		lobbies = append(lobbies, lobby)
-	}
 
 	// Advertisements wait for an opponent. 0x31 withdraws them when the match
 	// starts, and a disconnect removes them.

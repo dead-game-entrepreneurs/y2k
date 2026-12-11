@@ -13,13 +13,12 @@ the lobby lock and never reads the database.
 | Field | Source |
 | --- | --- |
 | `players_online` | Matches the in-game online menu's **Online** count rather than counting every connected client ([counts](../../../internal/games/nba2k12/counts.go)): one per signed-in account with an open title session. The server opens the title session at the account's first request after login other than a keepalive; the retail client starts its post-login reads (the `0x4c` V.I.P. download, then `0x50` records) as soon as login succeeds (observed; [network flow](network-flow.md#post-login-records-and-rating)). A reconnecting player's new session replaces the old one, so an account never counts twice. |
-| `players_in_lobbies` | Distinct online players who are in the Public Lobby, host a match advertisement, or report the `0x08` in-match flag (`0x2`, the online menu's **Playing** count). Players in a match the server cannot pair, such as a private match, count here without a `lobbies[]` entry. |
+| `players_in_lobbies` | Distinct online players who host a match advertisement or report the `0x08` in-match flag (`0x2`, the online menu's **Playing** count). Players only in the Public Lobby count as online. Players in a match the server cannot pair, such as a private match, count here without a `lobbies[]` entry. |
 
-`lobbies[]` holds three kinds of entry, in this order:
+`lobbies[]` holds two kinds of entry, in this order:
 
 | Kind | `id` | `state` | `players` | `max_players` | `game_type` | `started_at` |
 | --- | --- | --- | --- | --- | --- | --- |
-| Public Lobby, while someone is in it | `lobby-1` | `waiting` | members | 16 | `Public Lobby` | `null` |
 | Match advertisement (`0x30`) | `ad-<n>` | `waiting` | 1 (the host) | 2 | `Quick Match` or `Private Match` | `null` |
 | Registered match (`0x53`) | `game-<n>` | `playing` | players reporting the in-match flag | 2 | `null` | registration time |
 
@@ -30,9 +29,9 @@ Evidence, by entry:
 
 - **Public Lobby** (client code, observed). The server's `0x64` catalog lists
   one room, named `Public Lobby`, with capacity 16, and the client shows that
-  name in its room browser. The capacity is the server's choice. The room is
-  always open, so it is listed even when empty. Its `id` comes from the
-  catalog's room ID 1.
+  name in its room browser. The capacity is the server's choice. It is where
+  players chat and look for opponents, not a game, so it is not listed and
+  its members count as online only ([contract](../../stats-api.md)).
 - **Advertisements** (client code, observed). `0x30` from `0x001ed128`
   advertises a match and waits for an opponent. The first context word is 0
   for a public advertisement, which the Quick Match searches (`0x33` modes 2
