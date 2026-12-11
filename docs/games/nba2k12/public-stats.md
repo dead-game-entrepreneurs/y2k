@@ -19,7 +19,7 @@ the lobby lock and never reads the database.
 
 | Kind | `id` | `state` | `players` | `max_players` | `game_type` | `started_at` |
 | --- | --- | --- | --- | --- | --- | --- |
-| Public Lobby, always listed | `lobby-1` | `waiting` | members | 16 | `Public Lobby` | `null` |
+| Public Lobby, while someone is in it | `lobby-1` | `waiting` | members | 16 | `Public Lobby` | `null` |
 | Match advertisement (`0x30`) | `ad-<n>` | `waiting` | 1 (the host) | 2 | `Quick Match` or `Private Match` | `null` |
 | Registered match (`0x53`) | `game-<n>` | `playing` | players reporting the in-match flag | 2 | `null` | registration time |
 

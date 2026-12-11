@@ -28,7 +28,10 @@ func (l *lobbyService) activity() game.Activity {
 			busy[id] = true
 		}
 	}
-	lobbies := []game.Lobby{lobby}
+	var lobbies []game.Lobby
+	if lobby.Players > 0 { // the fixed room counts only while in use (docs/stats-api.md)
+		lobbies = append(lobbies, lobby)
+	}
 
 	// Advertisements wait for an opponent. 0x31 withdraws them when the match
 	// starts, and a disconnect removes them.
