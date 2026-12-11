@@ -61,13 +61,9 @@ func fetchStats(t *testing.T, definition game.Definition) ([]byte, statsDoc) {
 func TestStatsListsNBA2K12WithNobodyOnline(t *testing.T) {
 	_, doc := fetchStats(t, Definition())
 	title := doc.Games[0]
-	if title.PlayersOnline != 0 || title.PlayersInLobbies != 0 || len(title.Lobbies) != 1 {
+	// The empty Public Lobby is not listed (docs/stats-api.md).
+	if title.PlayersOnline != 0 || title.PlayersInLobbies != 0 || title.Lobbies == nil || len(title.Lobbies) != 0 {
 		t.Fatalf("title %+v", title)
-	}
-	lobby := title.Lobbies[0]
-	if lobby.ID != "lobby-1" || lobby.State != "waiting" || lobby.Players != 0 || *lobby.MaxPlayers != 16 ||
-		*lobby.GameType != "Public Lobby" || lobby.Map != nil || len(lobby.Attributes) != 0 || lobby.StartedAt != nil {
-		t.Fatalf("the always-open Public Lobby is %+v", lobby)
 	}
 }
 
@@ -177,7 +173,8 @@ func TestStatsReportsLobbiesAndMatchesWithoutNames(t *testing.T) {
 		t.Fatalf("stats %s", body)
 	}
 	lobby, quick, private, match := title.Lobbies[0], title.Lobbies[1], title.Lobbies[2], title.Lobbies[3]
-	if lobby.ID != "lobby-1" || lobby.Players != 2 || lobby.State != "waiting" {
+	if lobby.ID != "lobby-1" || lobby.Players != 2 || lobby.State != "waiting" || *lobby.MaxPlayers != 16 ||
+		*lobby.GameType != "Public Lobby" || lobby.Map != nil || len(lobby.Attributes) != 0 || lobby.StartedAt != nil {
 		t.Fatalf("lobby %+v", lobby)
 	}
 	for _, ad := range []struct {
