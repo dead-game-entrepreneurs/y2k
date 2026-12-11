@@ -270,6 +270,7 @@ scripts/compose-smoke   # starts the stack with bundled and external PostgreSQL
 | `internal/statstest` | The shared stats schema and its test validator |
 | `configs/` | Example DNS rules |
 | `scripts/` | Go toolchain wrapper and the Compose smoke test |
+| `deploy/` | The daily backup script cron runs on a host ([deployment](docs/deployment.md#daily-backups)) |
 | `patches/` | Optional PCSX2 patches and their guide |
 | `tools/`, `ghidra/scripts/` | Local disc analysis and RNG logger helpers; not used by the server |
 

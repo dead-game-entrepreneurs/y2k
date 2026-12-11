@@ -77,6 +77,33 @@ docker compose run --rm --no-deps -T pg-client \
 
 Keep dumps private: they hold accounts and password verifiers.
 
+### Daily backups
+
+[`deploy/backup`](../deploy/backup) runs that command from cron. Install it in
+its own private directory outside the checkout, so dumps never enter the
+Docker build context:
+
+```sh
+install -d -m 0700 ~/y2k-backups
+install -m 0700 deploy/backup ~/y2k-backups/backup
+```
+
+Each run writes `<UTC time>/y2k.dump` next to the installed script, checks it
+with `pg_restore --list`, and keeps the 14 newest. Runs never overlap, and a
+failed run leaves no partial directory behind. It reads `.env` from the checkout at
+`~/y2k`; set `Y2K_CHECKOUT` for another path. A file in `/etc/cron.d`
+schedules it, for example `/etc/cron.d/y2k-backup` (replace `<user>` with
+the checkout's owner):
+
+```
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+47 3 * * * <user> /home/<user>/y2k-backups/backup >>/home/<user>/y2k-backups/backup.log 2>&1
+```
+
+The installed copy does not update with the checkout. After a change to
+`deploy/backup`, install it again.
+
 ## Restoring
 
 Stop Y2K first so it holds no connections, and start it again afterwards:
